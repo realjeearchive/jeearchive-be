@@ -32,8 +32,7 @@ import { bannerRoutes } from "./routes/banner";
 import { emailRepositories } from "./repositories/email.db";
 
 const app = express();
-const port = PORT || 7860;
-
+export const port = process.env.PORT || "10000";
 // ==========================================
 // 1. MIDDLEWARES
 // ==========================================
