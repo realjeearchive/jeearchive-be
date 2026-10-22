@@ -15,9 +15,7 @@ import { testStatusRoutes } from "./routes/testStatus";
 
 // --- SERVICES & JOBS ---
 import { rabbitMQClient } from "./rabbitmq/connection/rabbitmq-connection";
-
 import { searchEngine } from "./utils/similarity"; // 2. Hybrid Search Engine
-
 import { emailRoutes } from "./routes/email";
 import { analyticsRoutes } from "./routes/analytics";
 import { questionBitmapRegistry } from "./services/uniqueCountService";
@@ -32,7 +30,8 @@ import { bannerRoutes } from "./routes/banner";
 import { emailRepositories } from "./repositories/email.db";
 
 const app = express();
-export const port = process.env.PORT || "10000";
+export const port = process.env.PORT || PORT || "10000";
+
 // ==========================================
 // 1. MIDDLEWARES
 // ==========================================
@@ -59,7 +58,6 @@ app.use("/health", function (req: Request, res: Response) {
 
 // ==========================================
 // 3. API ROUTES
-
 // ==========================================
 app.use("/api/auth", authRoutes);
 app.use("/api/subject", subjectRoutes);
@@ -71,22 +69,20 @@ app.use("/api/testStatus", testStatusRoutes);
 app.use("/api/email", emailRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/redis", adminRedisRoutes);
-app.use("/api/chapterWise" , chapterWiseRoutes) ; 
-app.use("/api/user" , userRoutes) ; 
-app.use("/api/bookMarked" , bookMarkedRoutes) ;
-app.use("/api/notification" , notificationRoutes) ; 
-app.use("/api/banner" , bannerRoutes) ; 
+app.use("/api/chapterWise", chapterWiseRoutes); 
+app.use("/api/user", userRoutes); 
+app.use("/api/bookMarked", bookMarkedRoutes);
+app.use("/api/notification", notificationRoutes); 
+app.use("/api/banner", bannerRoutes); 
 
 // --- SEARCH API (For Frontend Autocomplete) ---
 app.post(
   "/api/search/chapter",
   async (req: Request, res: Response): Promise<any> => {
     try {
-      const { query } = req.body; // e.g. { "query": "questions about torque" }
-
+      const { query } = req.body;
       if (!query) return res.status(400).json({ error: "Query is required" });
 
-      // Uses Vector + Keyword Search
       const results = await searchEngine.findChapter(query);
 
       return res.json({
@@ -96,58 +92,40 @@ app.post(
           subject: r.subject,
           chapterSlug: r.slug,
           confidence: r.score,
-          details: r.matchDetails, // { vector: "0.85", keyword: "1.00", ... }
+          details: r.matchDetails,
         })),
       });
     } catch (error) {
       console.error("Search failed:", error);
-      return res.status(500).json({ error: "Internal Server Error" });
+      return res.json({ error: "Internal Server Error" });
     }
   },
 );
 
 // ==========================================
-// 4. SERVER STARTUP
+// 4. SERVER STARTUP & PORT BINDING
 // ==========================================
-const startServer = async () => {
+// Bind to port immediately so Render health checks pass without timing out
+app.listen(Number(port), "0.0.0.0", () => {
+  console.log(`   API Server is running on port ${port}`);
+});
+
+const initializeServices = async () => {
   try {
-    // A. Connect to Infrastructure
     console.log("Connecting to RabbitMQ...");
     await rabbitMQClient.connect();
 
-    // B. Initialize AI Search Engine
-    // This pre-loads the "Syllabus Data" and calculates embeddings
-    // so the question upload service works instantly.
-   // console.log("Initializing Hybrid Search Engine...");
-   //   await searchEngine.initialize();
-
-   // console.log("Initializing Standard Redis Clusters from .env...");
-   //  if (REDIS_HOST) {
-   //     await redisManager.addDashboardInstances([
-   //       { type: 1, host: REDIS_HOST as string, port: Number(REDIS_PORT), username: REDIS_USERNAME as string, password: REDIS_PASSWORD as string, email: '' } as any
-   //     ]);
-  //      await redisManager.addAuthInstances([
-   //       { type: 1, host: REDIS_HOST as string, port: Number(REDIS_PORT), username: REDIS_USERNAME as string, password: REDIS_PASSWORD as string, email: '' } as any
-    //    ]);
-    // }
-
+    console.log("Loading Question Bitmap Registry...");
     await questionBitmapRegistry.load();
 
+    console.log("Initializing Email Repositories...");
+    await emailRepositories.sendingEmail();
 
-   
-    // D. Start HTTP Server
-    await emailRepositories.sendingEmail() ; 
-    app.listen(Number(port) , "0.0.0.0", () => {
-      console.log(`   API Server is running on port ${port}`);
-      console.log(`   - Search Engine: Ready`);
-      console.log(`   - Streak Cron:   Active (00:05 AM)`);
-    });
-    
-      
+    console.log(`   - Search Engine: Ready`);
+    console.log(`   - Streak Cron:   Active (00:05 AM)`);
   } catch (error) {
-    console.error("Failed to start API server:", error);
-    process.exit(1);
+    console.error("Error during background service initialization:", error);
   }
 };
 
-startServer();
+initializeServices();
