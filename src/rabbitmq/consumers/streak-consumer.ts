@@ -20,6 +20,8 @@ export class StreakConsumer {
       await channel.bindQueue(queueName, exchangeName, "streak.update");
       await channel.bindQueue(queueName, exchangeName, "streak.reset");
 
+      await channel.prefetch(1);
+
       console.log("Streak Consumer started... Waiting for messages...");
 
       channel.consume(queueName, async (msg: any) => {

@@ -30,6 +30,7 @@ const bookMarked_1 = require("./routes/bookMarked");
 const notification_1 = require("./routes/notification");
 const banner_1 = require("./routes/banner");
 const email_db_1 = require("./repositories/email.db");
+const database_1 = require("./lib/database");
 const app = (0, express_1.default)();
 exports.port = process.env.PORT || env_1.PORT || "10000";
 // ==========================================
@@ -107,6 +108,9 @@ const initializeServices = async () => {
         await rabbitmq_connection_1.rabbitMQClient.connect();
         console.log("Loading Question Bitmap Registry...");
         await uniqueCountService_1.questionBitmapRegistry.load();
+        console.log("Connecting the database...");
+        await database_1.database;
+        console.log("Connected With Database Successfully...");
         console.log("Initializing Email Repositories...");
         await email_db_1.emailRepositories.sendingEmail();
         console.log(`   - Search Engine: Ready`);

@@ -26,6 +26,10 @@ export class SlidingWindowLog implements RateLimiter  {
       }
 
       // 2. MAGIC STEP: Is specific identifier ke liye sahi Redis server dhundo
+      if (redisManager.authRing.getActiveNodes().length === 0) {
+        return next();
+      }
+
       const redisClient = redisManager.getAuthRedis(identifier);
 
       const key = redisConfig.getRedisLimitKey(this.keyPrefix, identifier);
@@ -63,3 +67,4 @@ export class SlidingWindowLog implements RateLimiter  {
     }
   };
 }
+

@@ -24,6 +24,7 @@ export class EmailConsumer {
 
       const routingKey = "email.send";
       await channel.bindQueue(queueName, exchangeName, routingKey);
+      await channel.prefetch(1);
 
       console.log("Email Consumer started... Waiting for messages...");
 

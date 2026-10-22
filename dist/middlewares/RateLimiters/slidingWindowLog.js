@@ -25,6 +25,9 @@ class SlidingWindowLog {
                 return next(new ApiError_1.default("Missing identifier for rate limiting", 400));
             }
             // 2. MAGIC STEP: Is specific identifier ke liye sahi Redis server dhundo
+            if (redisManager_1.default.authRing.getActiveNodes().length === 0) {
+                return next();
+            }
             const redisClient = redisManager_1.default.getAuthRedis(identifier);
             const key = redis_1.redisConfig.getRedisLimitKey(this.keyPrefix, identifier);
             const currentTime = Date.now();

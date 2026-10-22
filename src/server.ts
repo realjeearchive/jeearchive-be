@@ -28,6 +28,7 @@ import { bookMarkedRoutes } from "./routes/bookMarked";
 import { notificationRoutes } from "./routes/notification";
 import { bannerRoutes } from "./routes/banner";
 import { emailRepositories } from "./repositories/email.db";
+import { database } from "./lib/database";
 
 const app = express();
 export const port = process.env.PORT || PORT || "10000";
@@ -117,7 +118,13 @@ const initializeServices = async () => {
 
     console.log("Loading Question Bitmap Registry...");
     await questionBitmapRegistry.load();
+     
+    console.log("Connecting the database..."); 
+    await database ; 
+    
+    console.log("Connected With Database Successfully...");
 
+    
     console.log("Initializing Email Repositories...");
     await emailRepositories.sendingEmail();
 

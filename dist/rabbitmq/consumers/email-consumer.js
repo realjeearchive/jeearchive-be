@@ -21,6 +21,7 @@ class EmailConsumer {
             await channel.assertQueue("email_queue_dead", { durable: true });
             const routingKey = "email.send";
             await channel.bindQueue(queueName, exchangeName, routingKey);
+            await channel.prefetch(1);
             console.log("Email Consumer started... Waiting for messages...");
             channel.consume(queueName, async (msg) => {
                 if (!msg)
