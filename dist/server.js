@@ -7,6 +7,7 @@ exports.port = void 0;
 const express_1 = __importDefault(require("express"));
 const cors_1 = __importDefault(require("cors"));
 const cookie_parser_1 = __importDefault(require("cookie-parser"));
+const env_1 = require("./config/env");
 const ApiResponse_1 = __importDefault(require("./utils/ApiResponse"));
 // --- ROUTES ---
 const auth_1 = require("./routes/auth");
@@ -30,7 +31,7 @@ const notification_1 = require("./routes/notification");
 const banner_1 = require("./routes/banner");
 const email_db_1 = require("./repositories/email.db");
 const app = (0, express_1.default)();
-exports.port = process.env.PORT || "10000";
+exports.port = process.env.PORT || env_1.PORT || "10000";
 // ==========================================
 // 1. MIDDLEWARES
 // ==========================================
@@ -73,10 +74,9 @@ app.use("/api/banner", banner_1.bannerRoutes);
 // --- SEARCH API (For Frontend Autocomplete) ---
 app.post("/api/search/chapter", async (req, res) => {
     try {
-        const { query } = req.body; // e.g. { "query": "questions about torque" }
+        const { query } = req.body;
         if (!query)
             return res.status(400).json({ error: "Query is required" });
-        // Uses Vector + Keyword Search
         const results = await similarity_1.searchEngine.findChapter(query);
         return res.json({
             success: true,
@@ -85,49 +85,35 @@ app.post("/api/search/chapter", async (req, res) => {
                 subject: r.subject,
                 chapterSlug: r.slug,
                 confidence: r.score,
-                details: r.matchDetails, // { vector: "0.85", keyword: "1.00", ... }
+                details: r.matchDetails,
             })),
         });
     }
     catch (error) {
         console.error("Search failed:", error);
-        return res.status(500).json({ error: "Internal Server Error" });
+        return res.json({ error: "Internal Server Error" });
     }
 });
 // ==========================================
-// 4. SERVER STARTUP
+// 4. SERVER STARTUP & PORT BINDING
 // ==========================================
-const startServer = async () => {
+// Bind to port immediately so Render health checks pass without timing out
+app.listen(Number(exports.port), "0.0.0.0", () => {
+    console.log(`   API Server is running on port ${exports.port}`);
+});
+const initializeServices = async () => {
     try {
-        // A. Connect to Infrastructure
         console.log("Connecting to RabbitMQ...");
         await rabbitmq_connection_1.rabbitMQClient.connect();
-        // B. Initialize AI Search Engine
-        // This pre-loads the "Syllabus Data" and calculates embeddings
-        // so the question upload service works instantly.
-        // console.log("Initializing Hybrid Search Engine...");
-        //   await searchEngine.initialize();
-        // console.log("Initializing Standard Redis Clusters from .env...");
-        //  if (REDIS_HOST) {
-        //     await redisManager.addDashboardInstances([
-        //       { type: 1, host: REDIS_HOST as string, port: Number(REDIS_PORT), username: REDIS_USERNAME as string, password: REDIS_PASSWORD as string, email: '' } as any
-        //     ]);
-        //      await redisManager.addAuthInstances([
-        //       { type: 1, host: REDIS_HOST as string, port: Number(REDIS_PORT), username: REDIS_USERNAME as string, password: REDIS_PASSWORD as string, email: '' } as any
-        //    ]);
-        // }
+        console.log("Loading Question Bitmap Registry...");
         await uniqueCountService_1.questionBitmapRegistry.load();
-        // D. Start HTTP Server
+        console.log("Initializing Email Repositories...");
         await email_db_1.emailRepositories.sendingEmail();
-        app.listen(Number(exports.port), "0.0.0.0", () => {
-            console.log(`   API Server is running on port ${exports.port}`);
-            console.log(`   - Search Engine: Ready`);
-            console.log(`   - Streak Cron:   Active (00:05 AM)`);
-        });
+        console.log(`   - Search Engine: Ready`);
+        console.log(`   - Streak Cron:   Active (00:05 AM)`);
     }
     catch (error) {
-        console.error("Failed to start API server:", error);
-        process.exit(1);
+        console.error("Error during background service initialization:", error);
     }
 };
-startServer();
+initializeServices();
