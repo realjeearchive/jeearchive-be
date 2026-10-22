@@ -3,10 +3,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.port = void 0;
 const express_1 = __importDefault(require("express"));
 const cors_1 = __importDefault(require("cors"));
 const cookie_parser_1 = __importDefault(require("cookie-parser"));
-const env_1 = require("./config/env");
 const ApiResponse_1 = __importDefault(require("./utils/ApiResponse"));
 // --- ROUTES ---
 const auth_1 = require("./routes/auth");
@@ -30,7 +30,7 @@ const notification_1 = require("./routes/notification");
 const banner_1 = require("./routes/banner");
 const email_db_1 = require("./repositories/email.db");
 const app = (0, express_1.default)();
-const port = env_1.PORT || 7860;
+exports.port = process.env.PORT || "10000";
 // ==========================================
 // 1. MIDDLEWARES
 // ==========================================
@@ -119,8 +119,8 @@ const startServer = async () => {
         await uniqueCountService_1.questionBitmapRegistry.load();
         // D. Start HTTP Server
         await email_db_1.emailRepositories.sendingEmail();
-        app.listen(Number(port), "0.0.0.0", () => {
-            console.log(`   API Server is running on port ${port}`);
+        app.listen(Number(exports.port), "0.0.0.0", () => {
+            console.log(`   API Server is running on port ${exports.port}`);
             console.log(`   - Search Engine: Ready`);
             console.log(`   - Streak Cron:   Active (00:05 AM)`);
         });
