@@ -4,7 +4,8 @@ import { testController } from "../controllers/testController";
 import { TokenBucket } from "../middlewares/RateLimiters/tokenBucket";
 
 const router = Router();
-const getPaperLimiter = new TokenBucket('getPaperLimiter' , 1, 0.5) ; 
+// Burst of 3: the test player, solutions page and a retry can each need it back-to-back.
+const getPaperLimiter = new TokenBucket('getPaperLimiter' , 3, 0.5) ; 
 const createPaperLimiter = new TokenBucket('createPaperLimiter' , 1 , 0.5) ; 
 const updatePaperLimiter = new TokenBucket('updatePaperLimiter' , 1 , 1) ; 
 const lastTestDetailsPaperLimiter = new TokenBucket('lastTestDetailsPaperLimiter' , 1 , 0.5) ;

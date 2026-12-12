@@ -60,6 +60,88 @@ class TestController {
         return res.status(404).json(new ApiError("Test session not found"));
       }
 
+      // ── Was this test already submitted? ─────────────────────
+      // submitTest records the test in `${userId}:testUpperLayer` straight
+      // away, but the DB only flips to COMPLETED once the evaluation queue
+      // catches up. Without this, opening solutions/analytics right after
+      // submitting showed "Submit this test to view solutions".
+      let submittedEntry: { id: string; created_at: string } | null = null;
+      if (dbSessionData.session.status !== "COMPLETED") {
+        try {
+          const upperLayer = await cacheService.getCache(`${userId}:testUpperLayer`);
+          if (upperLayer && Array.isArray(upperLayer.testId)) {
+            submittedEntry =
+              upperLayer.testId.find((t: any) => t.id === testStatusId) ?? null;
+          }
+        } catch (err) {
+          console.error("Error reading testUpperLayer in getPaper:", err);
+        }
+      }
+      const isCompleted =
+        dbSessionData.session.status === "COMPLETED" || submittedEntry !== null;
+
+      // Subjects are grouped by question type ({ SingleCorrect: [...], ... }),
+      // so walk nested objects rather than expecting a flat array.
+      const mergeAttempts = (data: any, attemptMap: Map<string, any>): any => {
+        if (Array.isArray(data)) {
+          return data.map((q: any) => {
+            const a = attemptMap.get(q?.id);
+            return a ? { ...q, attemptStatus: a } : q;
+          });
+        }
+        if (data && typeof data === "object") {
+          const out: any = {};
+          for (const key in data) out[key] = mergeAttempts(data[key], attemptMap);
+          return out;
+        }
+        return data;
+      };
+
+      if (isCompleted) {
+        let payload: any = {
+          ...dbSessionData,
+          session: { ...dbSessionData.session, status: "COMPLETED" },
+        };
+
+        // Evaluation still pending: the DB may hold only the last autosave,
+        // so overlay the answers from the submitted report.
+        if (submittedEntry) {
+          try {
+            const report = await cacheService.getCache(
+              `${userId}:${testStatusId}:${submittedEntry.created_at}`,
+            );
+            const verdicts: any[] = report?.finalVerdict ?? [];
+            if (verdicts.length > 0) {
+              const map = new Map<string, any>();
+              verdicts.forEach((v: any) =>
+                map.set(v.questionId, {
+                  userAnswer: v.userAnswer ?? [],
+                  isVisited: v.isVisited ?? false,
+                  markedForReview: v.markedForReview ?? false,
+                  timeSpent: v.timeSpent ?? 0,
+                  status: v.isVisited
+                    ? v.userAnswer?.length > 0 ? AttemptStatus.answered : AttemptStatus.visited
+                    : AttemptStatus.notAnswered,
+                }),
+              );
+              payload = {
+                ...payload,
+                Physics: mergeAttempts(payload.Physics, map),
+                Chemistry: mergeAttempts(payload.Chemistry, map),
+                Mathematics: mergeAttempts(payload.Mathematics, map),
+              };
+            }
+          } catch (err) {
+            console.error("Error reading submitted report in getPaper:", err);
+          }
+        }
+
+        // Never merge in-progress autosave data over a submitted test.
+        return res
+          .status(200)
+          .json(new ApiResponse("Your question + test result", encryptPayload(payload)));
+      }
+
       // ── Try Redis cache first ────────────────────────────────
       const cachedUpdateData =
         await dashboardCacheService.getTestUpdateDataFromReddis(
@@ -85,27 +167,18 @@ class TestController {
       // ── Build lookup map from Redis attempts ─────────────────
       const redisAttemptMap = new Map<string, any>();
       (cachedUpdateData.questionStatus || []).forEach((q: any) => {
-        redisAttemptMap.set(q.questionId, q);
+        redisAttemptMap.set(q.questionId, {
+          userAnswer: q.userAnswer ?? null,
+          isVisited: q.isVisited ?? false,
+          markedForReview: q.markedForReview ?? false,
+          timeSpent: q.timeSpent ?? 0,
+          status: q.status ?? AttemptStatus.notAnswered,
+        });
       });
 
       // ── Merge Redis attempts into DB question arrays ──────────
-      const mergeSubject = (questions: any[]): any[] => {
-        if (!Array.isArray(questions)) return questions;
-        return questions.map((q: any) => {
-          const redisAttempt = redisAttemptMap.get(q.id);
-          if (!redisAttempt) return q;
-          return {
-            ...q,
-            attemptStatus: {
-              userAnswer: redisAttempt.userAnswer ?? null,
-              isVisited: redisAttempt.isVisited ?? false,
-              markedForReview: redisAttempt.markedForReview ?? false,
-              timeSpent: redisAttempt.timeSpent ?? 0,
-              status: redisAttempt.status ?? AttemptStatus.notAnswered,
-            },
-          };
-        });
-      };
+      const mergeSubject = (questions: any): any =>
+        mergeAttempts(questions, redisAttemptMap);
 
       const mergedPayload = {
         session: {

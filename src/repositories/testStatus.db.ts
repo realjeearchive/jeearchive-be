@@ -214,19 +214,33 @@ class TestStatus {
 
       const studentId = existingTest.studentId;
 
+      // Autosaves and the final submit travel on separate queues, so an
+      // autosave sent just before submitting can be processed *after*
+      // finalSubmitTest. Without this guard it rewrote status back to
+      // IN_PROGRESS and overwrote the evaluated answers, permanently locking
+      // the solutions page ("Submit this test to view solutions").
+      if (existingTest.status === "COMPLETED") {
+        console.warn(`Skipped stale autosave: TestID ${updateDetails.testId} is already COMPLETED.`);
+        return null;
+      }
+
       await this.db.$transaction(
         async (tx) => {
           // ── Update parent test state ─────────────────────────────
-          await tx.testStatus.update({
-            where: { id: updateDetails.testId },
+          // Conditional on not-COMPLETED so it stays safe even if the submit
+          // lands between the check above and this write.
+          const { count } = await tx.testStatus.updateMany({
+            where: { id: updateDetails.testId, status: { not: "COMPLETED" } },
             data: {
               timeLeft:         updateDetails.timeLeft,
               activeSection:    updateDetails.activeSection,
               activeQuestionId: updateDetails.activeQuestionId,
               updated_at:       new Date(),
-              status:           updateDetails.state,
+              // An autosave never completes a test; only finalSubmitTest does.
+              status:           updateDetails.state === "COMPLETED" ? existingTest.status : updateDetails.state,
             },
           });
+          if (count === 0) return;
 
           // ── Upsert all questions from frontend ───────────────────
           if (updateDetails.questionStatus?.length > 0) {
