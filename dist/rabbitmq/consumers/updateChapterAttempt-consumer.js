@@ -5,11 +5,13 @@ const chapterWisePractice_db_1 = require("../../repositories/chapterWisePractice
 const chapterWiseCacheService_1 = require("../../services/chapterWiseCacheService");
 class UpdateChapterAttemptConsumer {
     connection;
+    onReconnectHandler = () => this.start();
     constructor(connection) {
         this.connection = connection;
     }
     async start() {
         try {
+            this.connection.onReconnect?.(this.onReconnectHandler);
             const channel = await this.connection.getChannel();
             const exchangeName = "main_exchange";
             const queueName = "updateChapterAttempt_queue";
@@ -20,8 +22,11 @@ class UpdateChapterAttemptConsumer {
             console.log("UpdateChapterAttempt Consumer waiting for messages...");
             channel.prefetch(1);
             channel.consume(queueName, async (msg) => {
-                if (!msg)
+                if (!msg) {
+                    console.warn("[UpdateChapterAttemptConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
+                    this.connection.forceReconnect?.();
                     return;
+                }
                 try {
                     const data = JSON.parse(msg.content.toString());
                     console.log(`Processing Chapter Attempt Update for User: ${data.studentId}`);

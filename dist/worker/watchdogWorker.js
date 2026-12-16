@@ -12,6 +12,7 @@ const rabbitmq_connection_1 = require("../rabbitmq/connection/rabbitmq-connectio
 const streak_consumer_1 = require("../rabbitmq/consumers/streak-consumer");
 const startWatchdogWorker = async () => {
     try {
+        rabbitmq_connection_1.rabbitMQClient.setExitOnFailure(true);
         await rabbitmq_connection_1.rabbitMQClient.connect();
         const streakConsumer = new streak_consumer_1.StreakConsumer(rabbitmq_connection_1.rabbitMQClient);
         await streakConsumer.start();
@@ -26,7 +27,10 @@ const startWatchdogWorker = async () => {
         const app = (0, express_1.default)();
         const port = env_1.WATCHDOG_PORT || 3003;
         app.get("/health", (req, res) => {
-            res.send("Watchdog is guarding");
+            if (!rabbitmq_connection_1.rabbitMQClient.isConnected()) {
+                return res.status(503).send("Watchdog RabbitMQ disconnected");
+            }
+            return res.status(200).send("Watchdog is guarding");
         });
         app.listen(port, () => {
             console.log(`Watchdog Health check listening on port ${port}`);

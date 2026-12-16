@@ -12,6 +12,7 @@ const env_2 = require("../config/env");
 const testEvaluationWorker = async () => {
     try {
         console.log("Starting Test Evalution Worker Service...");
+        rabbitmq_connection_1.rabbitMQClient.setExitOnFailure(true);
         await rabbitmq_connection_1.rabbitMQClient.connect();
         // 2. Initialize Redis Rings
         if (env_2.REDIS_HOST) {
@@ -29,7 +30,10 @@ const testEvaluationWorker = async () => {
         const app = (0, express_1.default)();
         const port = env_1.EVALUATION_WORKER_PORT || 3006;
         app.get("/health", (req, res) => {
-            res.send("Evaluation Worker is Running");
+            if (!rabbitmq_connection_1.rabbitMQClient.isConnected()) {
+                return res.status(503).send("Evaluation Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Evaluation Worker is Running");
         });
         app.listen(port, () => {
             console.log(`Health check server listening on port ${port}`);

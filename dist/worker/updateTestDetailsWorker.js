@@ -12,6 +12,7 @@ const env_2 = require("../config/env");
 const startUpdateWorker = async () => {
     try {
         console.log("Starting Update Test Details Worker Service...");
+        rabbitmq_connection_1.rabbitMQClient.setExitOnFailure(true);
         await rabbitmq_connection_1.rabbitMQClient.connect();
         if (env_2.REDIS_HOST) {
             await redisManager_1.default.addDashboardInstances([
@@ -27,7 +28,10 @@ const startUpdateWorker = async () => {
         const app = (0, express_1.default)();
         const port = env_1.UPDATE_WORKER_PORT || 3002;
         app.get("/health", (req, res) => {
-            res.send("Update Test Worker is Running");
+            if (!rabbitmq_connection_1.rabbitMQClient.isConnected()) {
+                return res.status(503).send("Update Test Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Update Test Worker is Running");
         });
         app.listen(port, () => {
             console.log(`Health check server listening on port ${port}`);

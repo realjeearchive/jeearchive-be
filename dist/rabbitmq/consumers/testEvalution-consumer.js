@@ -5,11 +5,13 @@ const testStatus_db_1 = require("../../repositories/testStatus.db");
 const testSyncService_1 = require("../../services/testSyncService");
 class UpdateFinalEvaluationConsumer {
     connection;
+    onReconnectHandler = () => this.start();
     constructor(connection) {
         this.connection = connection;
     }
     async start() {
         try {
+            this.connection.onReconnect?.(this.onReconnectHandler);
             const channel = await this.connection.getChannel();
             const exchangeName = "main_exchange";
             const queueName = "testEvalution_queue";
@@ -20,8 +22,11 @@ class UpdateFinalEvaluationConsumer {
             console.log("Test Evaluation Consumer waiting for messages...");
             channel.prefetch(1);
             channel.consume(queueName, async (msg) => {
-                if (!msg)
+                if (!msg) {
+                    console.warn("[UpdateFinalEvaluationConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
+                    this.connection.forceReconnect?.();
                     return;
+                }
                 try {
                     const data = JSON.parse(msg.content.toString());
                     console.log(`Processing Test Evaluation for student: ${data.studentId}`);

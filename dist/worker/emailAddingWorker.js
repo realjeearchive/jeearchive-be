@@ -10,6 +10,7 @@ const env_1 = require("../config/env");
 const startEmailAddingWorker = async () => {
     try {
         console.log("Starting Email Adding Worker Service...");
+        rabbitmq_connection_1.rabbitMQClient.setExitOnFailure(true);
         await rabbitmq_connection_1.rabbitMQClient.connect();
         // 2. Start the Consumer
         const emailAddingConsumer = new emailAdding_consumer_1.EmailAddingConsumer(rabbitmq_connection_1.rabbitMQClient);
@@ -18,7 +19,10 @@ const startEmailAddingWorker = async () => {
         const app = (0, express_1.default)();
         const port = env_1.EMAIL_ADDING_WORKER_PORT || 3001;
         app.get("/health", (req, res) => {
-            res.send("Email Adding Worker is Running");
+            if (!rabbitmq_connection_1.rabbitMQClient.isConnected()) {
+                return res.status(503).send("Email Adding Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Email Adding Worker is Running");
         });
         app.listen(port, () => {
             console.log(`Health check server listening on port ${port}`);

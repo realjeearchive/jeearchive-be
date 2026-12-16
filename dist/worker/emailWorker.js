@@ -11,6 +11,7 @@ const brevoService_1 = require("../services/brevoService");
 const startEmailWorker = async () => {
     try {
         console.log("Starting Email Worker Service...");
+        rabbitmq_connection_1.rabbitMQClient.setExitOnFailure(true);
         await rabbitmq_connection_1.rabbitMQClient.connect();
         // 2. Start the Consumer
         const emailConsumer = new email_consumer_1.EmailConsumer(rabbitmq_connection_1.rabbitMQClient, brevoService_1.emailService);
@@ -19,7 +20,10 @@ const startEmailWorker = async () => {
         const app = (0, express_1.default)();
         const port = env_1.EMAIL_WORKER_PORT || 3001;
         app.get("/health", (req, res) => {
-            res.send("Email Worker is Running");
+            if (!rabbitmq_connection_1.rabbitMQClient.isConnected()) {
+                return res.status(503).send("Email Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Email Worker is Running");
         });
         app.listen(port, () => {
             console.log(`Health check server listening on port ${port}`);

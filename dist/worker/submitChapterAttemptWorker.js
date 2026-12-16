@@ -12,6 +12,7 @@ const uniqueCountService_1 = require("../services/uniqueCountService");
 const startSubmitChapterWorker = async () => {
     try {
         console.log("Starting Submit Chapter Attempt Worker Service...");
+        rabbitmq_connection_1.rabbitMQClient.setExitOnFailure(true);
         await rabbitmq_connection_1.rabbitMQClient.connect();
         // Initialise the Dashboard Redis ring so cacheService works in this worker process
         if (env_1.REDIS_HOST) {
@@ -27,7 +28,10 @@ const startSubmitChapterWorker = async () => {
         const app = (0, express_1.default)();
         const port = env_1.SUBMIT_CHAPTER_WISE_PORT || 3000; // Hardcoded fallback or use env
         app.get("/health", (req, res) => {
-            res.send("Submit Chapter Worker is Running");
+            if (!rabbitmq_connection_1.rabbitMQClient.isConnected()) {
+                return res.status(503).send("Submit Chapter Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Submit Chapter Worker is Running");
         });
         app.listen(port, () => {
             console.log(`Health check server listening on port ${port}`);

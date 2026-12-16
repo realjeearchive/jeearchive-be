@@ -7,12 +7,14 @@ const client_1 = require("@prisma/client");
 class EmailConsumer {
     rabbitMQ;
     emailService;
+    onReconnectHandler = () => this.start();
     constructor(rabbitMQ, emailService) {
         this.rabbitMQ = rabbitMQ;
         this.emailService = emailService;
     }
     async start() {
         try {
+            this.rabbitMQ.onReconnect?.(this.onReconnectHandler);
             const channel = await this.rabbitMQ.getChannel();
             const exchangeName = "main_exchange";
             await channel.assertExchange(exchangeName, "direct", { durable: true });
@@ -24,8 +26,11 @@ class EmailConsumer {
             await channel.prefetch(1);
             console.log("Email Consumer started... Waiting for messages...");
             channel.consume(queueName, async (msg) => {
-                if (!msg)
+                if (!msg) {
+                    console.warn("[EmailConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
+                    this.rabbitMQ.forceReconnect?.();
                     return;
+                }
                 try {
                     const data = JSON.parse(msg.content.toString());
                     const rawMessage = data.message ? data.message : data;

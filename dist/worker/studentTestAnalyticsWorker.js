@@ -11,6 +11,7 @@ const redisManager_1 = __importDefault(require("../lib/redisManager"));
 const studentTestAnalyticsWorker = async () => {
     try {
         console.log("Starting Student Test Analytics Worker Service...");
+        rabbitmq_connection_1.rabbitMQClient.setExitOnFailure(true);
         await rabbitmq_connection_1.rabbitMQClient.connect();
         if (env_1.REDIS_HOST) {
             await redisManager_1.default.addDashboardInstances([
@@ -27,7 +28,10 @@ const studentTestAnalyticsWorker = async () => {
         const app = (0, express_1.default)();
         const port = env_1.STUDENT_TEST_ANALYTICS_WORKER_PORT || 3006;
         app.get("/health", (req, res) => {
-            res.send("Student Test Analytics Worker is Running");
+            if (!rabbitmq_connection_1.rabbitMQClient.isConnected()) {
+                return res.status(503).send("Student Test Analytics Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Student Test Analytics Worker is Running");
         });
         app.listen(port, () => {
             console.log(`Health check server listening on port ${port}`);
