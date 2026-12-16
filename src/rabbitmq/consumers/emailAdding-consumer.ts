@@ -5,6 +5,7 @@ import { emailRepositories } from "../../repositories/email.db";
 
 export class EmailAddingConsumer {
     private connection: any;
+    private readonly onReconnectHandler = () => this.start();
 
     constructor(connection: any) {
         this.connection = connection;
@@ -12,6 +13,7 @@ export class EmailAddingConsumer {
 
     async start() {
         try {
+            this.connection.onReconnect?.(this.onReconnectHandler);
             const channel = await this.connection.getChannel();
             const exchangeName = "main_exchange";
             const queueName = "emailAdding_queue";
@@ -32,7 +34,11 @@ export class EmailAddingConsumer {
             // 4. Consume
             channel.prefetch(1);
             channel.consume(queueName, async (msg: ConsumeMessage | null) => {
-                if (!msg) return;
+                if (!msg) {
+                    console.warn("[EmailAddingConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
+                    this.connection.forceReconnect?.();
+                    return;
+                }
 
                 try {
                     const data = JSON.parse(msg.content.toString());

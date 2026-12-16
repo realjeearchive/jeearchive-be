@@ -7,6 +7,7 @@ const startEmailAddingWorker = async () => {
     try {
         console.log("Starting Email Adding Worker Service...");
 
+        rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
 
         // 2. Start the Consumer
@@ -22,7 +23,10 @@ const startEmailAddingWorker = async () => {
 
      
         app.get("/health", (req: any , res:any) => {
-            res.send("Email Adding Worker is Running");
+            if (!rabbitMQClient.isConnected()) {
+                return res.status(503).send("Email Adding Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Email Adding Worker is Running");
         });
 
         app.listen(port, () => {

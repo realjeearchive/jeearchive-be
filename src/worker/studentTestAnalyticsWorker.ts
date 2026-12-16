@@ -9,6 +9,7 @@ const studentTestAnalyticsWorker = async () => {
     try {
         console.log("Starting Student Test Analytics Worker Service...");
 
+        rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
 
         if (REDIS_HOST) {
@@ -33,7 +34,10 @@ const studentTestAnalyticsWorker = async () => {
 
      
         app.get("/health", (req: any , res:any) => {
-            res.send("Student Test Analytics Worker is Running");
+            if (!rabbitMQClient.isConnected()) {
+                return res.status(503).send("Student Test Analytics Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Student Test Analytics Worker is Running");
         });
 
         app.listen(port, () => {

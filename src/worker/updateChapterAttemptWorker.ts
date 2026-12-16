@@ -8,6 +8,7 @@ const startUpdateChapterWorker = async () => {
   try {
     console.log("Starting Update Chapter Attempt Worker Service...");
 
+    rabbitMQClient.setExitOnFailure(true);
     await rabbitMQClient.connect();
 
     // Initialise the Dashboard Redis ring so cacheService works in this worker process
@@ -26,7 +27,10 @@ const startUpdateChapterWorker = async () => {
     const port = 3008; // Hardcoded fallback or use env
 
     app.get("/health", (req: any, res: any) => {
-      res.send("Update Chapter Worker is Running");
+      if (!rabbitMQClient.isConnected()) {
+        return res.status(503).send("Update Chapter Worker RabbitMQ disconnected");
+      }
+      return res.status(200).send("Update Chapter Worker is Running");
     });
 
     app.listen(port, () => {

@@ -10,6 +10,7 @@ const testEvaluationWorker = async () => {
     try {
         console.log("Starting Test Evalution Worker Service...");
 
+        rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
 
         // 2. Initialize Redis Rings
@@ -35,7 +36,10 @@ const testEvaluationWorker = async () => {
 
      
         app.get("/health", (req: any , res:any) => {
-            res.send("Evaluation Worker is Running");
+            if (!rabbitMQClient.isConnected()) {
+                return res.status(503).send("Evaluation Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Evaluation Worker is Running");
         });
 
         app.listen(port, () => {

@@ -6,6 +6,7 @@ import { questionBitmapRegistry } from "../../services/uniqueCountService";
 
 export class SubmitChapterAttemptConsumer {
   private connection: any;
+  private readonly onReconnectHandler = () => this.start();
 
   constructor(connection: any) {
     this.connection = connection;
@@ -13,6 +14,7 @@ export class SubmitChapterAttemptConsumer {
 
   async start() {
     try {
+      this.connection.onReconnect?.(this.onReconnectHandler);
       const channel = await this.connection.getChannel();
       const exchangeName = "main_exchange";
       const queueName = "submitChapterAttempt_queue";
@@ -26,7 +28,11 @@ export class SubmitChapterAttemptConsumer {
 
       channel.prefetch(1);
       channel.consume(queueName, async (msg: ConsumeMessage | null) => {
-        if (!msg) return;
+        if (!msg) {
+          console.warn("[SubmitChapterAttemptConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
+          this.connection.forceReconnect?.();
+          return;
+        }
 
         try {
           const data = JSON.parse(msg.content.toString());

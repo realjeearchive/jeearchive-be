@@ -9,7 +9,7 @@ const startUpdateWorker = async () => {
     try {
         console.log("Starting Update Test Details Worker Service...");
 
-      
+        rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
 
         if (REDIS_HOST) {
@@ -34,7 +34,10 @@ const startUpdateWorker = async () => {
         const port = UPDATE_WORKER_PORT || 3002; 
 
         app.get("/health", (req: any , res:any) => {
-            res.send("Update Test Worker is Running");
+            if (!rabbitMQClient.isConnected()) {
+                return res.status(503).send("Update Test Worker RabbitMQ disconnected");
+            }
+            return res.status(200).send("Update Test Worker is Running");
         });
 
         app.listen(port, () => {

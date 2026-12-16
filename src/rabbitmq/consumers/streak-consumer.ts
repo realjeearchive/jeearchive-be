@@ -2,6 +2,7 @@ import { analytics } from "../../repositories/analytics.db";
 
 export class StreakConsumer {
   private rabbitMQ: any;
+  private readonly onReconnectHandler = () => this.start();
 
   constructor(rabbitMQ: any) {
     this.rabbitMQ = rabbitMQ;
@@ -9,6 +10,7 @@ export class StreakConsumer {
 
   async start() {
     try {
+      this.rabbitMQ.onReconnect?.(this.onReconnectHandler);
       const channel = await this.rabbitMQ.getChannel();
       const exchangeName = "main_exchange";
       await channel.assertExchange(exchangeName, "direct", { durable: true });
@@ -25,7 +27,11 @@ export class StreakConsumer {
       console.log("Streak Consumer started... Waiting for messages...");
 
       channel.consume(queueName, async (msg: any) => {
-        if (!msg) return;
+        if (!msg) {
+          console.warn("[StreakConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
+          this.rabbitMQ.forceReconnect?.();
+          return;
+        }
 
         try {
           const data = JSON.parse(msg.content.toString());

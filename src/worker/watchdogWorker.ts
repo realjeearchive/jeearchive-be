@@ -11,6 +11,7 @@ import { StreakConsumer } from "../rabbitmq/consumers/streak-consumer";
 
 const startWatchdogWorker = async () => {
     try {
+        rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
         const streakConsumer = new StreakConsumer(rabbitMQClient);
         await streakConsumer.start();
@@ -32,7 +33,10 @@ const startWatchdogWorker = async () => {
         const port = WATCHDOG_PORT || 3003;
 
         app.get("/health", (req: any , res:any) => {
-            res.send("Watchdog is guarding");
+            if (!rabbitMQClient.isConnected()) {
+                return res.status(503).send("Watchdog RabbitMQ disconnected");
+            }
+            return res.status(200).send("Watchdog is guarding");
         });
 
         app.listen(port, () => {

@@ -6,6 +6,7 @@ import { NotificationTypes, SendingPerson } from "@prisma/client";
 export class EmailConsumer {
   private rabbitMQ: any;
   private emailService: INotificationService;
+  private readonly onReconnectHandler = () => this.start();
 
   constructor(rabbitMQ: any, emailService: INotificationService) {
     this.rabbitMQ = rabbitMQ;
@@ -14,6 +15,7 @@ export class EmailConsumer {
 
   async start() {
     try {
+      this.rabbitMQ.onReconnect?.(this.onReconnectHandler);
       const channel = await this.rabbitMQ.getChannel();
       const exchangeName = "main_exchange";
       await channel.assertExchange(exchangeName, "direct", { durable: true });
@@ -29,7 +31,11 @@ export class EmailConsumer {
       console.log("Email Consumer started... Waiting for messages...");
 
       channel.consume(queueName, async (msg: any) => {
-        if (!msg) return;
+        if (!msg) {
+          console.warn("[EmailConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
+          this.rabbitMQ.forceReconnect?.();
+          return;
+        }
 
         try {
           const data = JSON.parse(msg.content.toString());

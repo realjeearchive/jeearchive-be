@@ -6,10 +6,31 @@ class RabbitMQClient {
   private connection: any = null;
   private channel: any = null;
   private connected: boolean = false;
+  private hasConnectedOnce: boolean = false;
   private reconnectAttempts: number = 0;
   private reconnecting: boolean = false; // 🔒 Lock flag
+  private exitOnFailure: boolean = false;
+  private reconnectListeners: Array<() => Promise<void>> = [];
   private readonly MAX_RECONNECT_ATTEMPTS = 10;
   private readonly RECONNECT_DELAY_MS = 5000;
+
+  isConnected(): boolean {
+    return this.connected && this.channel !== null;
+  }
+
+  setExitOnFailure(enabled: boolean): void {
+    this.exitOnFailure = enabled;
+  }
+
+  onReconnect(listener: () => Promise<void>): void {
+    if (!this.reconnectListeners.includes(listener)) {
+      this.reconnectListeners.push(listener);
+    }
+  }
+
+  forceReconnect(): void {
+    this.handleDisconnect();
+  }
 
   async connect() {
     if (this.connected && this.channel) return;
@@ -28,31 +49,58 @@ class RabbitMQClient {
       this.reconnectAttempts = 0;
       console.log("RabbitMQ Connected Successfully");
 
-      this.connection.on("error", (err: Error) => {
+      const currentConnection = this.connection;
+      const currentChannel = this.channel;
+
+      currentConnection.on("error", (err: Error) => {
         console.error("RabbitMQ Connection Error:", err.message);
-        this.handleDisconnect();
+        if (this.connection === currentConnection) {
+          this.handleDisconnect();
+        }
       });
 
-      this.connection.on("close", () => {
+      currentConnection.on("close", () => {
         console.warn("RabbitMQ Connection Closed. Triggering reconnect...");
-        this.handleDisconnect();
+        if (this.connection === currentConnection) {
+          this.handleDisconnect();
+        }
       });
 
-      this.channel.on("error", (err: Error) => {
+      currentChannel.on("error", (err: Error) => {
         console.error("RabbitMQ Channel Error:", err.message);
-        this.handleDisconnect();
+        if (this.channel === currentChannel) {
+          this.handleDisconnect();
+        }
       });
 
-      this.channel.on("close", () => {
+      currentChannel.on("close", () => {
         console.warn("RabbitMQ Channel Closed. Triggering reconnect...");
-        this.handleDisconnect();
+        if (this.channel === currentChannel) {
+          this.handleDisconnect();
+        }
       });
+
+      if (this.hasConnectedOnce && this.reconnectListeners.length > 0) {
+        console.log(`Re-registering ${this.reconnectListeners.length} RabbitMQ consumer(s)...`);
+        for (const listener of this.reconnectListeners) {
+          try {
+            await listener();
+          } catch (err: any) {
+            console.error("Failed to re-register RabbitMQ consumer after reconnect:", err?.message || err);
+            this.handleDisconnect();
+            return;
+          }
+        }
+      }
+
+      this.hasConnectedOnce = true;
 
     } catch (error: any) {
       console.error("RabbitMQ Connection Failed:", error.message);
       this.connected = false;
       this.channel = null;
       this.connection = null;
+      this.reconnecting = true;
       await this.scheduleReconnect();
     }
   }
@@ -72,6 +120,10 @@ class RabbitMQClient {
     if (this.reconnectAttempts >= this.MAX_RECONNECT_ATTEMPTS) {
       console.error(`Max reconnect attempts (${this.MAX_RECONNECT_ATTEMPTS}) reached. Giving up.`);
       this.reconnecting = false;
+      if (this.exitOnFailure) {
+        console.error("Exiting worker process so process manager can restart it...");
+        process.exit(1);
+      }
       return;
     }
 
