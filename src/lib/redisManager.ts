@@ -5,7 +5,7 @@ import { HashRingService } from "../utils/hashRing";
 import { metrics } from "./metrics";
 
 // Hides the password in redis://user:password@host URLs before logging.
-function redactUrl(url?: string): string {
+export function redactUrl(url?: string): string {
   return (url ?? "").replace(/(\/\/[^:/@]*:)[^@]*@/, "$1***@");
 }
 
