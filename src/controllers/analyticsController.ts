@@ -1,4 +1,5 @@
 import { submittedReportCache } from "../services/submittedReportCache";
+import { reportCache } from "../services/reportCache";
 import { analytics } from "../repositories/analytics.db";
 import { reportService } from "../services/reportService";
 import ApiError from "../utils/ApiError";
@@ -54,7 +55,8 @@ class AnalyticsController {
         try {
             const studentId = req.user;                     
 
-            const finalDashboard = await reportService.fullDashboard(studentId);
+            // Cached 10 min per student; cleared on submits (step 4.2).
+            const finalDashboard = await reportCache.getOrCompute(studentId, "dashboard", () => reportService.fullDashboard(studentId));
 
             return res.status(200).json(
                 new ApiResponse("Full analytics", encryptPayload(finalDashboard))
@@ -72,7 +74,7 @@ class AnalyticsController {
         try {
             const studentId = req.user;                      
 
-            const studentReport = await reportService.studentSnapshot(studentId);
+            const studentReport = await reportCache.getOrCompute(studentId, "snapshot", () => reportService.studentSnapshot(studentId));
 
             return res.status(200).json(
                 new ApiResponse("Student report generated", encryptPayload(studentReport))

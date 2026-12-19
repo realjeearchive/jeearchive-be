@@ -1,10 +1,11 @@
-import { AttemptStatus, PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { database } from "../lib/database";
 import { analytics } from "../repositories/analytics.db";
 import { subject } from "../repositories/subject.db";
 import { chapterWiseCacheService } from "./chapterWiseCacheService";
 import { dashboardCacheService } from "./dashboardCacheService";
 import { questionBitmapRegistry } from "./uniqueCountService";
+import { questionMetaCache } from "./questionMetaCache";
 
 // ── Actual Prisma questionType enum values ───────────
 const KNOWN_QUESTION_TYPES = [
@@ -359,49 +360,37 @@ class PracticeAnalyticsBuilder {
       JEE_ADVANCED: Object.fromEntries(byExam.JEE_ADVANCED.questionTypes.map((qt: any) => [qt.type, qt])),
     };
 
-    const attempts = await this.db.chapterWiseQuestionAttemptStatus.findMany({
-      where: {
-        studentId,
-        questionStatus: AttemptStatus.answered,
-        question: {
-          papers: {
-            exam: {
-              name: { in: ["JEE_MAIN", "JEE_ADVANCED"] },
-            },
-          },
-        },
-      },
-      select: {
-        marksObtained: true,
-        timeSpent: true,
-        question: {
-          select: {
-            subjectId: true,
-            type: true,
-            positiveMarks: true,
-            papers: {
-              select: {
-                exam: { select: { name: true } },
-              },
-            },
-          },
-        },
-      },
-    });
+    // Step 4.2: the DB sums per exam / subject / type (≤ 36 rows) instead of
+    // sending every practice attempt the student ever made to Node.
+    const groups = await this.db.$queryRaw<any[]>(Prisma.sql`
+      SELECT e.name AS examName, q.subjectId AS subjectId, q.type AS type,
+             COUNT(*) AS n,
+             SUM(COALESCE(a.timeSpent, 0)) AS timeSpent,
+             SUM(COALESCE(a.marksObtained, 0)) AS marks,
+             SUM(COALESCE(q.positiveMarks, 0)) AS maxMarks
+      FROM chapterWiseQuestionAttemptStatus a
+      JOIN questions q ON q.id = a.questionId
+      JOIN papers p ON p.id = q.paperId
+      JOIN exam e ON e.id = p.examId
+      WHERE a.studentId = ${studentId}
+        AND a.questionStatus = 'answered'
+        AND e.name IN ('JEE_MAIN', 'JEE_ADVANCED')
+      GROUP BY e.name, q.subjectId, q.type`);
 
-    for (const attempt of attempts) {
-      const examName = attempt.question.papers?.exam?.name;
+    for (const g of groups) {
+      const examName = String(g.examName);
       if (examName !== "JEE_MAIN" && examName !== "JEE_ADVANCED") continue;
+      const n = Number(g.n), time = Number(g.timeSpent), marks = Number(g.marks), max = Number(g.maxMarks);
 
-      const subjectRow = subjectRowsByExam[examName][attempt.question.subjectId];
+      const subjectRow = subjectRowsByExam[examName][g.subjectId];
       if (subjectRow) {
-        subjectRow.dbAttempts += 1;
-        subjectRow.dbTime += attempt.timeSpent ?? 0;
-        subjectRow.dbMarks += attempt.marksObtained ?? 0;
-        subjectRow.dbMax += attempt.question.positiveMarks ?? 0;
+        subjectRow.dbAttempts += n;
+        subjectRow.dbTime += time;
+        subjectRow.dbMarks += marks;
+        subjectRow.dbMax += max;
       }
 
-      const questionType = attempt.question.type;
+      const questionType = String(g.type);
       if (!questionTypeRowsByExam[examName][questionType]) {
         const row = { type: questionType, dbAttempts: 0, dbTime: 0, dbMarks: 0, dbMax: 0 };
         questionTypeRowsByExam[examName][questionType] = row;
@@ -409,10 +398,10 @@ class PracticeAnalyticsBuilder {
       }
 
       const questionTypeRow = questionTypeRowsByExam[examName][questionType];
-      questionTypeRow.dbAttempts += 1;
-      questionTypeRow.dbTime += attempt.timeSpent ?? 0;
-      questionTypeRow.dbMarks += attempt.marksObtained ?? 0;
-      questionTypeRow.dbMax += attempt.question.positiveMarks ?? 0;
+      questionTypeRow.dbAttempts += n;
+      questionTypeRow.dbTime += time;
+      questionTypeRow.dbMarks += marks;
+      questionTypeRow.dbMax += max;
     }
 
     return byExam;
@@ -612,13 +601,8 @@ class WeaknessHunterBuilder {
 
   async buildPartitionedWeakness(chapterReport: any) {
     const chapterIds = chapterReport.chapters.map((c: any) => c.chapterId);
-    const chaptersMeta = await this.db.chapters.findMany({
-      where: { id: { in: chapterIds } },
-      select: { id: true, name: true, subjects: { select: { name: true } } }
-    });
-
-    const metaMap = new Map();
-    for (const c of chaptersMeta) metaMap.set(c.id, { name: c.name, subject: c.subjects?.name });
+    // Chapter names/subjects from memory (step 4.2).
+    const metaMap = await questionMetaCache.chapters(chapterIds);
 
     const createEmptySubjectGroup = () => ({ Mathematics: [], Physics: [], Chemistry: [] });
     const result: Record<string, any> = {
@@ -783,12 +767,10 @@ class SnapshotBuilder {
     };
 
     if (attemptedQuestions.questionIds.length > 0) {
-      const questionSubjects = await this.db.questions.findMany({
-        where: { id: { in: attemptedQuestions.questionIds } },
-        select: { subjects: { select: { name: true } } },
-      });
-      for (const q of questionSubjects) {
-        if (subjectWiseUnique[q.subjects.name]) subjectWiseUnique[q.subjects.name].uniqueAttempted++;
+      // Subject of each solved question from memory (step 4.2).
+      const subjects = await questionMetaCache.subjectNames(attemptedQuestions.questionIds);
+      for (const name of subjects.values()) {
+        if (subjectWiseUnique[name]) subjectWiseUnique[name].uniqueAttempted++;
       }
     }
 

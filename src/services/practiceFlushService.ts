@@ -7,6 +7,7 @@
 
 import { analytics } from "../repositories/analytics.db";
 import { chapterWiseCacheService, PendingAttempt, practiceDbIntervalMs } from "./chapterWiseCacheService";
+import { reportCache } from "./reportCache";
 
 class PracticeFlushService {
   /**
@@ -28,6 +29,9 @@ class PracticeFlushService {
       }
       const written = await analytics.persistPracticeAttempts(studentId, [...pending.attempts, ...extra]);
       if (Object.keys(pending.counts).length) await chapterWiseCacheService.trimPending(studentId, pending.counts);
+      // A dashboard computed between the DB write and the trim counted these
+      // twice; drop it (step 4.2). Never throws.
+      if (written > 0 || Object.keys(pending.counts).length) await reportCache.invalidate(studentId);
 
       // Untrack, then re-track if something arrived meanwhile. The API adds
       // the attempt before tracking it, so no attempt is left untracked.

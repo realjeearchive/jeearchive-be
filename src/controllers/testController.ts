@@ -13,6 +13,7 @@ import { testEvaluation } from "../services/testEvaluationService";
 import { submittedReportCache } from "../services/submittedReportCache";
 import { metrics } from "../lib/metrics";
 import { autosaveStore, autosaveDbIntervalMs } from "../services/autosaveStore";
+import { reportCache } from "../services/reportCache";
 import { paper } from "../repositories/paper.db";
 import { encryptPayload } from "../utils/encryption";
 class TestController {
@@ -315,6 +316,8 @@ class TestController {
         autosaveStore
           .clearDirty(userId, testId, Number.MAX_SAFE_INTEGER)
           .catch((err) => console.error("autosaveStore.clearDirty failed:", err?.message ?? err)),
+        // Unique-solved counts changed (step 4.2); never throws.
+        reportCache.invalidate(userId),
       ]);
 
       // ── 3. Analytics in the worker. If this publish fails, the

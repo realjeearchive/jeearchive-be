@@ -1,4 +1,5 @@
 import { PrismaClient, ExamName } from "@prisma/client";
+import { reportCache } from "./reportCache";
 import { database } from "../lib/database";
 import { analytics } from "../repositories/analytics.db";
 import { submittedReportCache } from "./submittedReportCache";
@@ -93,6 +94,8 @@ class TestSyncService {
 
       // The report page reads the DB from now on.
       await submittedReportCache.delete(studentId, testStatusId);
+      // The dashboard now includes this test (step 4.2).
+      await reportCache.invalidate(studentId);
     } catch (err: any) {
       console.error(`[TestSync] Sync failed for test ${testStatusId}:`, err);
       throw err;

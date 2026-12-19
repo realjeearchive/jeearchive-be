@@ -9,6 +9,7 @@ import ApiResponse from "../utils/ApiResponse";
 import { chapterWiseCacheService } from "../services/chapterWiseCacheService";
 import { submitChapterAttemptProducer } from "../rabbitmq/producers/submitChapterAttempt-producer";
 import { practiceDbIntervalMs } from "../services/chapterWiseCacheService";
+import { reportCache } from "../services/reportCache";
 import { randomUUID } from "crypto";
 import { AttemptStatus, SubjectName } from "@prisma/client";
 import { chapter } from "../repositories/chapter.db";
@@ -235,6 +236,8 @@ class ChapterWiseController {
         }
       }
       if (!queued) await submitChapterAttemptProducer.submitAttemptData(attempt);
+      // Dashboard shows pending attempts too (step 4.2); never throws.
+      await reportCache.invalidate(userId);
      
 
       return res.status(200).json(

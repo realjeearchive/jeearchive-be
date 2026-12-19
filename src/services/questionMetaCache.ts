@@ -22,6 +22,8 @@ const VERSION_CHECK_MS = 5_000;
 const ENTRY_TTL_MS = 60 * 60_000;
 const MAX_PAPERS = 300;
 const MAX_QUESTIONS = 5_000;
+const MAX_QUESTION_SUBJECTS = 60_000; // id -> subject name, ~100 bytes each
+const MAX_CHAPTERS = 2_000;
 
 /** Same field names as the old Prisma include, so callers don't change. */
 const SELECT = {
@@ -85,6 +87,9 @@ class Lru<T> {
 export class QuestionMetaCache {
   private papers = new Lru<QuestionMeta[]>(MAX_PAPERS);
   private questions = new Lru<QuestionMeta | null>(MAX_QUESTIONS);
+  // Dashboard lookups (step 4.2). null = not in the DB (e.g. deleted).
+  private questionSubjects = new Lru<string | null>(MAX_QUESTION_SUBJECTS);
+  private chapterInfo = new Lru<{ name: string; subject: string | null } | null>(MAX_CHAPTERS);
   private version: string | null = null;
   private checkedAt = 0;
   /** DB loads done (for metrics/tests). */
@@ -110,6 +115,8 @@ export class QuestionMetaCache {
   private clearLocal() {
     this.papers.clear();
     this.questions.clear();
+    this.questionSubjects.clear();
+    this.chapterInfo.clear();
   }
 
   /** All questions of a paper (what test grading needs). */
@@ -136,6 +143,63 @@ export class QuestionMetaCache {
     const row = (await this.db.questions.findUnique({ where: { id: questionId }, select: SELECT })) as unknown as QuestionMeta | null;
     if (row) this.questions.set(questionId, row, now);
     return row;
+  }
+
+  /**
+   * Subject name of each question id (step 4.2: unique-solved counts per
+   * subject). Ids not in the DB are left out, as the old findMany did.
+   * Only ids never seen before are queried.
+   */
+  async subjectNames(ids: string[], now = Date.now()): Promise<Map<string, string>> {
+    await this.checkVersion(now);
+    const out = new Map<string, string>();
+    const missing: string[] = [];
+    for (const id of new Set(ids)) {
+      const hit = this.questionSubjects.get(id, now);
+      if (hit === undefined) missing.push(id);
+      else if (hit !== null) out.set(id, hit);
+    }
+    for (let i = 0; i < missing.length; i += 1000) {
+      const chunk = missing.slice(i, i + 1000);
+      this.loads++;
+      const rows = await this.db.questions.findMany({
+        where: { id: { in: chunk } },
+        select: { id: true, subjects: { select: { name: true } } },
+      });
+      const found = new Map(rows.map((r: any) => [r.id, r.subjects?.name ?? null]));
+      for (const id of chunk) {
+        const name = found.get(id) ?? null;
+        this.questionSubjects.set(id, name, now);
+        if (name !== null) out.set(id, name);
+      }
+    }
+    return out;
+  }
+
+  /** Name and subject of each chapter id (step 4.2: weak chapters). Unknown ids left out. */
+  async chapters(ids: string[], now = Date.now()): Promise<Map<string, { name: string; subject: string | null }>> {
+    await this.checkVersion(now);
+    const out = new Map<string, { name: string; subject: string | null }>();
+    const missing: string[] = [];
+    for (const id of new Set(ids)) {
+      const hit = this.chapterInfo.get(id, now);
+      if (hit === undefined) missing.push(id);
+      else if (hit !== null) out.set(id, hit);
+    }
+    if (missing.length) {
+      this.loads++;
+      const rows = await this.db.chapters.findMany({
+        where: { id: { in: missing } },
+        select: { id: true, name: true, subjects: { select: { name: true } } },
+      });
+      const found = new Map(rows.map((r: any) => [r.id, { name: r.name, subject: r.subjects?.name ?? null }]));
+      for (const id of missing) {
+        const info = found.get(id) ?? null;
+        this.chapterInfo.set(id, info, now);
+        if (info) out.set(id, info);
+      }
+    }
+    return out;
   }
 
   /**
