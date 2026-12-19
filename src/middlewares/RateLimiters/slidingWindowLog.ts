@@ -17,11 +17,14 @@ export interface SlidingWindowOptions {
   onRedisError?: "open" | "closed";
   /** Rate-limit by client IP only, ignoring the body (e.g. Google login). */
   byIpOnly?: boolean;
+  /** Rate-limit by the logged-in user (req.user); needs authMiddleware first. */
+  byUser?: boolean;
 }
 
 export class SlidingWindowLog implements RateLimiter {
   private readonly onRedisError: "open" | "closed";
   private readonly byIpOnly: boolean;
+  private readonly byUser: boolean;
 
   constructor(
     private readonly maxAttempts: number,
@@ -31,9 +34,11 @@ export class SlidingWindowLog implements RateLimiter {
   ) {
     this.onRedisError = options.onRedisError ?? "open";
     this.byIpOnly = options.byIpOnly ?? false;
+    this.byUser = options.byUser ?? false;
   }
 
   private identifierOf(req: any): string | undefined {
+    if (this.byUser) return req.user ? `user:${req.user}` : req.ip;
     if (this.byIpOnly) return req.ip;
     const email = req.body?.email;
     // Normalise so "A@x.com " and "a@x.com" share one window.

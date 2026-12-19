@@ -16,7 +16,7 @@ import { testStatusRoutes } from "./routes/testStatus";
 
 // --- SERVICES & JOBS ---
 import { rabbitMQClient } from "./rabbitmq/connection/rabbitmq-connection";
-import { searchEngine } from "./utils/similarity"; // 2. Hybrid Search Engine
+import { searchRoutes } from "./routes/search";
 import { emailRoutes } from "./routes/email";
 import { analyticsRoutes } from "./routes/analytics";
 import { questionBitmapRegistry } from "./services/uniqueCountService";
@@ -103,31 +103,7 @@ app.use("/api/notification", notificationRoutes);
 app.use("/api/banner", bannerRoutes); 
 
 // --- SEARCH API (For Frontend Autocomplete) ---
-app.post(
-  "/api/search/chapter",
-  async (req: Request, res: Response): Promise<any> => {
-    try {
-      const { query } = req.body;
-      if (!query) return res.status(400).json({ error: "Query is required" });
-
-      const results = await searchEngine.findChapter(query);
-
-      return res.json({
-        success: true,
-        matches: results.map((r) => ({
-          chapterName: r.name,
-          subject: r.subject,
-          chapterSlug: r.slug,
-          confidence: r.score,
-          details: r.matchDetails,
-        })),
-      });
-    } catch (error) {
-      console.error("Search failed:", error);
-      return res.json({ error: "Internal Server Error" });
-    }
-  },
-);
+app.use("/api/search", searchRoutes);
 
 // ==========================================
 // 4. SERVER STARTUP & PORT BINDING
