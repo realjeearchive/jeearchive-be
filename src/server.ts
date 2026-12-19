@@ -36,6 +36,9 @@ export const port = process.env.PORT || PORT || "10000";
 // ==========================================
 // 1. MIDDLEWARES
 // ==========================================
+// Behind Railway's proxy: take the client IP from X-Forwarded-For, so the
+// IP-keyed rate limiting on unauthenticated routes isn't one global bucket.
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());

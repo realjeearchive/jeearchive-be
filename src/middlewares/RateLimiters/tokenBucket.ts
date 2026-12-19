@@ -18,7 +18,12 @@ export class TokenBucket implements RateLimiter {
 
     limit = async (req: any, res: any, next: any) => {
         try {
-            const userId = req.user?.id || req.ip;
+            // authMiddleware sets req.user to the student/user id *string*, so
+            // `req.user.id` was always undefined and every request fell back to
+            // req.ip — the load balancer's IP — putting all users in one shared
+            // bucket (e.g. one getPaper per 2s for the whole site).
+            const userId =
+                (typeof req.user === "string" ? req.user : req.user?.id) || req.ip;
             const redisClient = redisManager.getAuthRedis(userId);
             
             // Add a prefix based on capacity/rate so different routes don't share the exact same bucket
