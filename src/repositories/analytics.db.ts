@@ -1,4 +1,5 @@
-import { PrismaClient, ExamName, SubjectName, questionType } from "@prisma/client";
+import { Prisma, PrismaClient, ExamName, SubjectName, questionType } from "@prisma/client";
+import { randomUUID } from "crypto";
 import { database } from "../lib/database";
 import {
   SubjectStats,
@@ -359,46 +360,37 @@ class Analytics {
       Chemistry:   { subjectId: chemId,  stats: chemistry },
     };
 
-    await this.db.$transaction(
+    // ~10 statements instead of ~80 (step 3.3): one multi-row upsert per
+    // table. Returns false if another run already saved this test.
+    return await this.db.$transaction(
       async (tx) => {
-        const _tx = tx as unknown as PrismaClient;
-
-     
-        await this.writeTestAttemptSummary(_tx, testStatusId, studentId, report);
-
-     
-        if (chapterWise.length > 0) {
-          await Promise.all(
-            this.writeChapterAnalytics(_tx, studentId, exam, chapterWise),
-          );
-        }
-
-  
-        if (chapterWise.length > 0) {
-          await Promise.all(
-            this.writeTestChapterSnapshots(_tx, testStatusId, studentId, exam, chapterWise),
-          );
-        }
-
-    
-        await Promise.all(
-          this.writeSubjectAnalytics(
-            _tx, studentId,
-            subjectMap as Record<SubjectName, { subjectId: string; stats: SubjectStats }>,
-          ),
-        );
-
-    
-        await this.writeStudentOverallAnalytics(_tx, studentId, report);
-
-        
-        await this.writeExamAnalytics(_tx, studentId, report);
-
-       
-        await tx.testStatus.update({
-          where: { id: testStatusId },
+        // Claim the test first. The running totals below are *added to*, so
+        // they must be written once per test: a duplicate job (re-queue
+        // sweep, redelivery) finds isAnalyzed already set and stops. The
+        // row lock also makes a concurrent duplicate wait for this one.
+        const claimed = await tx.testStatus.updateMany({
+          where: { id: testStatusId, isAnalyzed: false },
           data:  { isAnalyzed: true, updated_at: new Date() },
         });
+        if (claimed.count === 0) return false;
+
+        const _tx = tx as unknown as PrismaClient;
+        await this.writeTestAttemptSummary(_tx, testStatusId, studentId, report);
+
+        const now = new Date();
+        if (chapterWise.length > 0) {
+          // Totals first: the per-test snapshot rows reference them (FK).
+          await tx.$executeRaw(chapterTotalsUpsert(studentId, exam, chapterWise, now));
+          await tx.$executeRaw(chapterSnapshotsUpsert(testStatusId, studentId, exam, chapterWise, now));
+        }
+        await tx.$executeRaw(subjectTotalsUpsert(
+          studentId,
+          Object.values(subjectMap) as { subjectId: string; stats: SubjectStats }[],
+          now,
+        ));
+        await tx.$executeRaw(overallTotalsUpsert(studentId, report, now));
+        await tx.$executeRaw(examTotalsUpsert(studentId, report, now));
+        return true;
       },
       { maxWait: 8000, timeout: 80000 },
     );
@@ -515,205 +507,6 @@ class Analytics {
           deleteMany: {},
           create:     qtRows,
         },
-      },
-    });
-  }
-
-  private writeTestChapterSnapshots(
-    tx:          PrismaClient,
-    testStatusId: string,
-    studentId:   string,
-    examName:    ExamName,
-    chapterWise: ChapterStat[],
-  ) {
-    return chapterWise.map((ch) =>
-      tx.testChapterAnalytics.upsert({
-        where: {
-          studentId_chapterId_testStatusId: {
-            studentId,
-            chapterId: ch.chapterId,
-            testStatusId,
-          },
-        },
-        create: {
-          studentId,
-          chapterId:      ch.chapterId,
-          testStatusId,
-          examName,
-          chapterName:    ch.chapterName,
-          subjectName:    ch.subjectName,
-          totalQuestions: ch.totalQuestions,
-          attempt:        ch.attempt,
-          correct:        ch.correct,
-          partial:        ch.partial,
-          wrong:          ch.wrong,
-          marksEarned:    ch.marks,
-          maxPossible:    ch.positiveMarks,
-          positiveMarks:  ch.positiveMarks,
-          partialMarks:   ch.partialMarks,
-          negativeMarks:  ch.negativeMarks,
-          timeTaken:      ch.timeTaken,
-          accuracy:       ch.accuracy,
-        },
-        update: {
-          attempt:       ch.attempt,
-          correct:       ch.correct,
-          partial:       ch.partial,
-          wrong:         ch.wrong,
-          marksEarned:   ch.marks,
-          maxPossible:   ch.positiveMarks,
-          positiveMarks: ch.positiveMarks,
-          partialMarks:  ch.partialMarks,
-          negativeMarks: ch.negativeMarks,
-          timeTaken:     ch.timeTaken,
-          accuracy:      ch.accuracy,
-        },
-      }),
-    );
-  }
-
-  private writeChapterAnalytics(
-    tx:          PrismaClient,
-    studentId:   string,
-    examName:    ExamName,
-    chapterWise: ChapterStat[],
-  ) {
-    const isJeeMain     = examName === "JEE_MAIN";
-    const isJeeAdvanced = examName === "JEE_ADVANCED";
-
-    return chapterWise.map((ch) => {
-      const mainCreate = isJeeMain ? {
-        testJeeMainAttempts:    ch.attempt,
-        testJeeMainTimeSpent:   ch.timeTaken,
-        testJeeMainMarksEarned: ch.marks,
-        testJeeMainMaxPossible: ch.maxMarks,
-        testJeeMainCorrect:     ch.correct,
-        testJeeMainWrong:       ch.wrong,
-        testJeeMainPartial:     ch.partial,
-      } : {};
-
-      const advCreate = isJeeAdvanced ? {
-        testJeeAdvancedAttempts:    ch.attempt,
-        testJeeAdvancedTimeSpent:   ch.timeTaken,
-        testJeeAdvancedMarksEarned: ch.marks,
-        testJeeAdvancedMaxPossible: ch.maxMarks,
-        testJeeAdvancedCorrect:     ch.correct,
-        testJeeAdvancedWrong:       ch.wrong,
-        testJeeAdvancedPartial:     ch.partial,
-      } : {};
-
-      const mainInc = isJeeMain ? {
-        testJeeMainAttempts:    { increment: ch.attempt },
-        testJeeMainTimeSpent:   { increment: ch.timeTaken },
-        testJeeMainMarksEarned: { increment: ch.marks },
-        testJeeMainMaxPossible: { increment: ch.maxMarks },
-        testJeeMainCorrect:     { increment: ch.correct },
-        testJeeMainWrong:       { increment: ch.wrong },
-        testJeeMainPartial:     { increment: ch.partial },
-      } : {};
-
-      const advInc = isJeeAdvanced ? {
-        testJeeAdvancedAttempts:    { increment: ch.attempt },
-        testJeeAdvancedTimeSpent:   { increment: ch.timeTaken },
-        testJeeAdvancedMarksEarned: { increment: ch.marks },
-        testJeeAdvancedMaxPossible: { increment: ch.maxMarks },
-        testJeeAdvancedCorrect:     { increment: ch.correct },
-        testJeeAdvancedWrong:       { increment: ch.wrong },
-        testJeeAdvancedPartial:     { increment: ch.partial },
-      } : {};
-
-      return tx.chapterAnalytics.upsert({
-        where:  { studentId_chapterId: { studentId, chapterId: ch.chapterId } },
-        create: { studentId, chapterId: ch.chapterId, ...mainCreate, ...advCreate },
-        update: { ...mainInc, ...advInc, updated_at: new Date() },
-      });
-    });
-  }
-
-  private writeSubjectAnalytics(
-    tx:         PrismaClient,
-    studentId:  string,
-    subjectMap: Record<SubjectName, { subjectId: string; stats: SubjectStats }>,
-  ) {
-    return Object.values(subjectMap).map(({ subjectId, stats }) =>
-      tx.subjectAnalytics.upsert({
-        where:  { studentId_subjectId: { studentId, subjectId } },
-        create: {
-          studentId,
-          subjectId,
-          testAttempts:    stats.attempt,
-          testTimeSpent:   stats.timeTaken,
-          testMarksEarned: stats.marks,
-          testMaxPossible: stats.maxMarks,
-        },
-        update: {
-          testAttempts:    { increment: stats.attempt },
-          testTimeSpent:   { increment: stats.timeTaken },
-          testMarksEarned: { increment: stats.marks },
-          testMaxPossible: { increment: stats.maxMarks },
-          updated_at:      new Date(),
-        },
-      }),
-    );
-  }
-
-  private writeStudentOverallAnalytics(
-    tx:        PrismaClient,
-    studentId: string,
-    report:    SummaryReport,
-  ) {
-    const { overall, math, physics, chemistry } = report;
-    const totalMarks = math.marks + physics.marks + chemistry.marks;
-    const totalMax   = math.maxMarks + physics.maxMarks + chemistry.maxMarks;
-
-    return tx.studentOverallAnalytics.upsert({
-      where:  { studentId },
-      create: {
-        studentId,
-        testAttempts:       overall.totalAttempted,
-        testTimeSpent:      overall.totalTimeTaken,
-        testMarksEarned:    totalMarks,
-        testMaxPossible:    totalMax,
-        uniqueTestAttempts: overall.totalAttempted,
-      },
-      update: {
-        testAttempts:       { increment: overall.totalAttempted },
-        testTimeSpent:      { increment: overall.totalTimeTaken },
-        testMarksEarned:    { increment: totalMarks },
-        testMaxPossible:    { increment: totalMax },
-        uniqueTestAttempts: { increment: overall.totalAttempted },
-        updated_at:         new Date(),
-      },
-    });
-  }
-
-  private writeExamAnalytics(
-    tx:        PrismaClient,
-    studentId: string,
-    report:    SummaryReport,
-  ) {
-    const { exam, overall, math, physics, chemistry } = report;
-    const totalMarks = math.marks + physics.marks + chemistry.marks;
-    const totalMax   = math.maxMarks + physics.maxMarks + chemistry.maxMarks;
-
-    return tx.examAnalytics.upsert({
-      where:  { studentId_examName: { studentId, examName: exam } },
-      create: {
-        studentId,
-        examName:        exam,
-        testAttempts:    overall.totalAttempted,
-        testTimeSpent:   overall.totalTimeTaken,
-        testMarksEarned: totalMarks,
-        testMaxPossible: totalMax,
-        testsCompleted:  1,
-      },
-      update: {
-        testAttempts:    { increment: overall.totalAttempted },
-        testTimeSpent:   { increment: overall.totalTimeTaken },
-        testMarksEarned: { increment: totalMarks },
-        testMaxPossible: { increment: totalMax },
-        testsCompleted:  { increment: 1 },
-        updated_at:      new Date(),
       },
     });
   }
@@ -960,3 +753,107 @@ class Analytics {
 
 
 export const analytics = new Analytics(database);
+
+// ════════════════════════════════════════════════════════════════════════════
+// Bulk upserts for persistTestAnalytics (step 3.3). Column names are fixed
+// strings from this file (never user input); values are bound parameters.
+// VALUES(col) in ON DUPLICATE KEY UPDATE works on TiDB, MySQL and MariaDB.
+// ════════════════════════════════════════════════════════════════════════════
+
+const sqlTime = (d: Date) => d.toISOString().replace("T", " ").replace("Z", "");
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const int = (v: unknown) => Math.round(num(v));
+
+/** Running per-chapter test totals (ChapterAnalytics), one row per chapter. */
+export function chapterTotalsUpsert(
+  studentId: string, examName: ExamName, chapterWise: ChapterStat[], now: Date,
+): Prisma.Sql {
+  const p = examName === "JEE_ADVANCED" ? "testJeeAdvanced" : "testJeeMain";
+  const cols = ["Attempts", "TimeSpent", "MarksEarned", "MaxPossible", "Correct", "Wrong", "Partial"].map((c) => p + c);
+  const rows = chapterWise.map((ch) => Prisma.sql`(${randomUUID()}, ${studentId}, ${ch.chapterId},
+    ${int(ch.attempt)}, ${int(ch.timeTaken)}, ${num(ch.marks)}, ${num(ch.maxMarks)},
+    ${int(ch.correct)}, ${int(ch.wrong)}, ${int(ch.partial)}, ${sqlTime(now)})`);
+  return Prisma.sql`
+    INSERT INTO ChapterAnalytics (id, studentId, chapterId, ${Prisma.raw(cols.join(", "))}, updated_at)
+    VALUES ${Prisma.join(rows)}
+    ON DUPLICATE KEY UPDATE ${Prisma.raw(cols.map((c) => `${c} = ${c} + VALUES(${c})`).join(", "))},
+      updated_at = VALUES(updated_at)`;
+}
+
+/** This test's per-chapter snapshot (TestChapterAnalytics). Replaces, not adds. */
+export function chapterSnapshotsUpsert(
+  testStatusId: string, studentId: string, examName: ExamName, chapterWise: ChapterStat[], now: Date,
+): Prisma.Sql {
+  const rows = chapterWise.map((ch) => Prisma.sql`(${randomUUID()}, ${studentId}, ${ch.chapterId}, ${testStatusId},
+    ${examName}, ${ch.chapterName}, ${ch.subjectName}, ${int(ch.totalQuestions)},
+    ${int(ch.attempt)}, ${int(ch.correct)}, ${int(ch.partial)}, ${int(ch.wrong)},
+    ${num(ch.marks)}, ${num(ch.positiveMarks)}, ${num(ch.positiveMarks)}, ${num(ch.partialMarks)},
+    ${num(ch.negativeMarks)}, ${int(ch.timeTaken)}, ${num(ch.accuracy)}, ${sqlTime(now)})`);
+  const upd = ["attempt", "correct", "partial", "wrong", "marksEarned", "maxPossible", "positiveMarks",
+    "partialMarks", "negativeMarks", "timeTaken", "accuracy"];
+  return Prisma.sql`
+    INSERT INTO TestChapterAnalytics
+      (id, studentId, chapterId, testStatusId, examName, chapterName, subjectName, totalQuestions,
+       attempt, correct, partial, wrong, marksEarned, maxPossible, positiveMarks, partialMarks,
+       negativeMarks, timeTaken, accuracy, created_at)
+    VALUES ${Prisma.join(rows)}
+    ON DUPLICATE KEY UPDATE ${Prisma.raw(upd.map((c) => `${c} = VALUES(${c})`).join(", "))}`;
+}
+
+/** Running per-subject test totals (SubjectAnalytics), 3 rows. */
+export function subjectTotalsUpsert(
+  studentId: string, subjects: { subjectId: string; stats: SubjectStats }[], now: Date,
+): Prisma.Sql {
+  const rows = subjects.map(({ subjectId, stats }) => Prisma.sql`(${randomUUID()}, ${studentId}, ${subjectId},
+    ${int(stats.attempt)}, ${int(stats.timeTaken)}, ${num(stats.marks)}, ${num(stats.maxMarks)}, ${sqlTime(now)})`);
+  const cols = ["testAttempts", "testTimeSpent", "testMarksEarned", "testMaxPossible"];
+  return Prisma.sql`
+    INSERT INTO SubjectAnalytics (id, studentId, subjectId, ${Prisma.raw(cols.join(", "))}, updated_at)
+    VALUES ${Prisma.join(rows)}
+    ON DUPLICATE KEY UPDATE ${Prisma.raw(cols.map((c) => `${c} = ${c} + VALUES(${c})`).join(", "))},
+      updated_at = VALUES(updated_at)`;
+}
+
+function totals(report: SummaryReport) {
+  const { math, physics, chemistry } = report;
+  return {
+    marks: num(math.marks) + num(physics.marks) + num(chemistry.marks),
+    max: num(math.maxMarks) + num(physics.maxMarks) + num(chemistry.maxMarks),
+  };
+}
+
+/** Student's overall running test totals (StudentOverallAnalytics). */
+export function overallTotalsUpsert(studentId: string, report: SummaryReport, now: Date): Prisma.Sql {
+  const { overall } = report;
+  const t = totals(report);
+  return Prisma.sql`
+    INSERT INTO StudentOverallAnalytics
+      (id, studentId, testAttempts, testTimeSpent, testMarksEarned, testMaxPossible, uniqueTestAttempts, updated_at)
+    VALUES (${randomUUID()}, ${studentId}, ${int(overall.totalAttempted)}, ${int(overall.totalTimeTaken)},
+      ${t.marks}, ${t.max}, ${int(overall.totalAttempted)}, ${sqlTime(now)})
+    ON DUPLICATE KEY UPDATE
+      testAttempts = testAttempts + VALUES(testAttempts),
+      testTimeSpent = testTimeSpent + VALUES(testTimeSpent),
+      testMarksEarned = testMarksEarned + VALUES(testMarksEarned),
+      testMaxPossible = testMaxPossible + VALUES(testMaxPossible),
+      uniqueTestAttempts = uniqueTestAttempts + VALUES(uniqueTestAttempts),
+      updated_at = VALUES(updated_at)`;
+}
+
+/** Per-exam running test totals (ExamAnalytics). */
+export function examTotalsUpsert(studentId: string, report: SummaryReport, now: Date): Prisma.Sql {
+  const { exam, overall } = report;
+  const t = totals(report);
+  return Prisma.sql`
+    INSERT INTO ExamAnalytics
+      (id, studentId, examName, testAttempts, testTimeSpent, testMarksEarned, testMaxPossible, testsCompleted, updated_at)
+    VALUES (${randomUUID()}, ${studentId}, ${exam}, ${int(overall.totalAttempted)}, ${int(overall.totalTimeTaken)},
+      ${t.marks}, ${t.max}, 1, ${sqlTime(now)})
+    ON DUPLICATE KEY UPDATE
+      testAttempts = testAttempts + VALUES(testAttempts),
+      testTimeSpent = testTimeSpent + VALUES(testTimeSpent),
+      testMarksEarned = testMarksEarned + VALUES(testMarksEarned),
+      testMaxPossible = testMaxPossible + VALUES(testMaxPossible),
+      testsCompleted = testsCompleted + 1,
+      updated_at = VALUES(updated_at)`;
+}

@@ -257,168 +257,84 @@ class TestStatus {
     options: { staleBefore?: number } = {},
   ) {
     try {
-      const existingTest = await this.db.testStatus.findUnique({
-        where: { id: updateDetails.testId },
-      });
-
-      if (!existingTest) {
-        console.warn(`Skipped: TestID ${updateDetails.testId} not found.`);
-        return null;
-      }
-
-      const studentId = existingTest.studentId;
-
-      // The testId comes from the request body: never write into another
-      // student's test.
-      if (updateDetails.userId && updateDetails.userId !== studentId) {
-        console.warn(`Skipped autosave: test ${updateDetails.testId} does not belong to ${updateDetails.userId}.`);
-        return null;
-      }
-
-      // Autosaves and the final submit travel on separate queues, so an
-      // autosave sent just before submitting can be processed *after*
-      // finalSubmitTest. Without this guard it rewrote status back to
-      // IN_PROGRESS and overwrote the evaluated answers, permanently locking
-      // the solutions page ("Submit this test to view solutions").
-      if (existingTest.status === "COMPLETED") {
-        console.warn(`Skipped stale autosave: TestID ${updateDetails.testId} is already COMPLETED.`);
-        return null;
-      }
-
+      const testId = updateDetails.testId;
       const staleBefore =
         options.staleBefore !== undefined ? new Date(options.staleBefore) : undefined;
       const now = new Date();
 
-      await this.db.$transaction(
+      // Messages queued by older versions may lack userId: look it up once.
+      let studentId: string | undefined = updateDetails.userId || undefined;
+      if (!studentId) {
+        const row = await this.db.testStatus.findUnique({ where: { id: testId }, select: { studentId: true } });
+        if (!row) {
+          console.warn(`Skipped: TestID ${testId} not found.`);
+          return null;
+        }
+        studentId = row.studentId;
+      }
+      const owner = studentId;
+
+      // Two statements (step 3.3; was a pre-read, a find, a createMany and
+      // one UPDATE per question): the guarded parent update, then one
+      // multi-row upsert. Kept in one transaction so the parent row lock
+      // makes a concurrent submit wait, and an autosave can never overwrite
+      // the answers of a COMPLETED test.
+      return await this.db.$transaction(
         async (tx) => {
-          // ── Update parent test state ─────────────────────────────
-          // Conditional on not-COMPLETED so it stays safe even if the submit
-          // lands between the check above and this write.
-          // A retried (stale) autosave only updates the parent if nothing
-          // newer has been saved since it was sent.
+          const data: any = {
+            timeLeft:         updateDetails.timeLeft,
+            activeSection:    updateDetails.activeSection,
+            activeQuestionId: updateDetails.activeQuestionId,
+            updated_at:       now,
+          };
+          // An autosave never completes a test; only submit does.
+          if (updateDetails.state && updateDetails.state !== TestState.COMPLETED) {
+            data.status = updateDetails.state;
+          }
           const { count } = await tx.testStatus.updateMany({
             where: {
-              id: updateDetails.testId,
-              status: { not: "COMPLETED" },
+              id: testId,
+              studentId: owner, // never write into another student's test
+              status: { not: TestState.COMPLETED },
+              // A retried (stale) autosave only updates the parent if
+              // nothing newer has been saved since it was sent.
               ...(staleBefore ? { updated_at: { lt: staleBefore } } : {}),
             },
-            data: {
-              timeLeft:         updateDetails.timeLeft,
-              activeSection:    updateDetails.activeSection,
-              activeQuestionId: updateDetails.activeQuestionId,
-              updated_at:       now,
-              // An autosave never completes a test; only finalSubmitTest does.
-              status:           updateDetails.state === "COMPLETED" ? existingTest.status : updateDetails.state,
-            },
+            data,
           });
+
           if (count === 0) {
-            if (!staleBefore) return; // completed meanwhile
-            // Stale retry: the parent had newer data, but some of this
-            // message's questions may still be missing. Continue unless the
-            // test was completed meanwhile.
             const current = await tx.testStatus.findUnique({
-              where: { id: updateDetails.testId },
-              select: { status: true },
+              where: { id: testId },
+              select: { status: true, studentId: true },
             });
-            if (!current || current.status === "COMPLETED") return;
+            if (!current) {
+              console.warn(`Skipped: TestID ${testId} not found.`);
+              return null;
+            }
+            if (current.studentId !== owner) {
+              console.warn(`Skipped autosave: test ${testId} does not belong to ${owner}.`);
+              return null;
+            }
+            if (current.status === TestState.COMPLETED) {
+              // Autosaves and submit travel separately; a late autosave must
+              // not reopen or overwrite a submitted test.
+              console.warn(`Skipped stale autosave: TestID ${testId} is already COMPLETED.`);
+              return null;
+            }
+            // Stale retry: the parent had newer data, but some of this
+            // message's questions may still be missing. Continue.
+            if (!staleBefore) return null;
           }
 
-          // ── Upsert all questions from frontend ───────────────────
-          if (updateDetails.questionStatus?.length > 0) {
-            // Pre-process formatted answers
-            const incomingUpdates = updateDetails.questionStatus.map((q: any) => {
-              let formattedAnswer: string[] = [];
-
-              if (q.numericAnswer !== null && q.numericAnswer !== undefined && q.numericAnswer !== "") {
-                formattedAnswer.push(String(q.numericAnswer));
-              } else if (Array.isArray(q.selectedOptionIds) && q.selectedOptionIds.length > 0) {
-                formattedAnswer = q.selectedOptionIds.map(String);
-              } else if (q.userAnswer !== null && q.userAnswer !== undefined) {
-                formattedAnswer = Array.isArray(q.userAnswer) ? q.userAnswer.map(String) : [String(q.userAnswer)];
-              }
-
-              return { ...q, formattedAnswer };
-            });
-
-            const questionIds = incomingUpdates.map(q => q.questionId);
-
-            // 1. Bulk fetch existing attempts
-            const existingAttempts = await tx.testQuestionAttemptStatus.findMany({
-              where: {
-                testStatusId: updateDetails.testId,
-                questionId: { in: questionIds }
-              },
-              select: { questionId: true }
-            });
-
-            const existingSet = new Set(existingAttempts.map(a => a.questionId));
-
-            const toCreate = [];
-            const toUpdate = [];
-
-            for (const q of incomingUpdates) {
-              const dataObj: any = {
-                timeSpent:       q.timeSpent || 0,
-                userAnswer:      q.formattedAnswer,
-                status:          q.status || "notAnswered",
-                isVisited:       q.isVisited || false,
-                markedForReview: q.markedForReview || false,
-                // Not @updatedAt in the schema, so set it explicitly: the
-                // stale-retry guard below compares against it.
-                updated_at:      now,
-              };
-
-              if (existingSet.has(q.questionId)) {
-                toUpdate.push({ questionId: q.questionId, data: dataObj });
-              } else {
-                toCreate.push({
-                  testStatusId:    updateDetails.testId,
-                  questionId:      q.questionId,
-                  studentId,
-                  ...dataObj
-                });
-              }
-            }
-
-            // 2. Bulk create new records
-            if (toCreate.length > 0) {
-              await tx.testQuestionAttemptStatus.createMany({
-                data: toCreate
-              });
-            }
-
-            // 3. Update existing records
-            if (toUpdate.length > 0) {
-              await Promise.all(
-                toUpdate.map(u =>
-                  staleBefore
-                    ? tx.testQuestionAttemptStatus.updateMany({
-                        where: {
-                          questionId: u.questionId,
-                          testStatusId: updateDetails.testId,
-                          updated_at: { lt: staleBefore },
-                        },
-                        data: u.data,
-                      })
-                    : tx.testQuestionAttemptStatus.update({
-                        where: {
-                          questionId_testStatusId: {
-                            questionId: u.questionId,
-                            testStatusId: updateDetails.testId
-                          }
-                        },
-                        data: u.data
-                      })
-                )
-              );
-            }
+          const questions = updateDetails.questionStatus ?? [];
+          if (questions.length > 0) {
+            await tx.$executeRaw(buildAttemptUpsert(testId, owner, questions, now, staleBefore));
           }
+          return true;
         },
         { maxWait: 5000, timeout: 20000 },
       );
-
-
-      return true;
     } catch (err) {
       console.error("updatingTestDetails failed:", err);
       throw err;
@@ -674,3 +590,61 @@ function toSqlDateTime(d: Date): string {
 }
 
 export const testStatus = new TestStatus(database);
+
+const ATTEMPT_STATUSES = new Set<string>(Object.values(AttemptStatus));
+
+/** Answer as stored: numeric answer, selected options, or the raw answer. */
+function formatAnswer(q: any): string[] {
+  if (q.numericAnswer !== null && q.numericAnswer !== undefined && q.numericAnswer !== "") {
+    return [String(q.numericAnswer)];
+  }
+  if (Array.isArray(q.selectedOptionIds) && q.selectedOptionIds.length > 0) {
+    return q.selectedOptionIds.map(String);
+  }
+  if (q.userAnswer !== null && q.userAnswer !== undefined) {
+    return Array.isArray(q.userAnswer) ? q.userAnswer.map(String) : [String(q.userAnswer)];
+  }
+  return [];
+}
+
+/**
+ * One INSERT … ON DUPLICATE KEY UPDATE for all of an autosave's questions
+ * (unique key (questionId, testStatusId)). With staleBefore (a retried
+ * message), rows saved after that time keep their newer values: each column
+ * is only replaced when the row is older. updated_at is assigned last, since
+ * MySQL/TiDB evaluate the assignments left to right.
+ */
+export function buildAttemptUpsert(
+  testId: string,
+  studentId: string,
+  questions: any[],
+  now: Date,
+  staleBefore?: Date,
+): Prisma.Sql {
+  // The last entry wins if a question appears twice in one message.
+  const byId = new Map<string, any>();
+  for (const q of questions) if (q?.questionId) byId.set(String(q.questionId), q);
+  const ts = toSqlDateTime(now);
+
+  const rows = [...byId.values()].map((q) => {
+    const status = ATTEMPT_STATUSES.has(q.status) ? q.status : AttemptStatus.notAnswered;
+    return Prisma.sql`(${randomUUID()}, ${String(q.questionId)}, ${testId}, ${studentId},
+      ${Math.max(0, Math.floor(Number(q.timeSpent) || 0))}, ${JSON.stringify(formatAnswer(q))},
+      ${status}, ${q.isVisited ? 1 : 0}, ${q.markedForReview ? 1 : 0}, ${ts})`;
+  });
+
+  const cols = ["timeSpent", "userAnswer", "status", "isVisited", "markedForReview", "updated_at"];
+  const assignments = staleBefore
+    ? Prisma.join(
+        cols.map((c) =>
+          Prisma.sql`${Prisma.raw(c)} = IF(updated_at < ${toSqlDateTime(staleBefore)}, VALUES(${Prisma.raw(c)}), ${Prisma.raw(c)})`),
+        ", ",
+      )
+    : Prisma.raw(cols.map((c) => `${c} = VALUES(${c})`).join(", "));
+
+  return Prisma.sql`
+    INSERT INTO testQuestionAttemptStatus
+      (id, questionId, testStatusId, studentId, timeSpent, userAnswer, status, isVisited, markedForReview, updated_at)
+    VALUES ${Prisma.join(rows)}
+    ON DUPLICATE KEY UPDATE ${assignments}`;
+}
