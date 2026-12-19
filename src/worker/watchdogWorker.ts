@@ -1,11 +1,11 @@
 import express from "express";
 import { metrics, metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { testStatus } from "../repositories/testStatus.db";
-import { WATCHDOG_INACTIVITY_THRESHOLD_SEC, WATCHDOG_INTERVAL, WATCHDOG_PORT } from "../config/env"; 
+import { WATCHDOG_PORT } from "../config/env";
 
-
-const CHECK_INTERVAL_MS = parseInt(WATCHDOG_INTERVAL || '60000'); 
-const INACTIVITY_THRESHOLD_SEC = parseInt(WATCHDOG_INACTIVITY_THRESHOLD_SEC || '90');
+// The watchdog no longer pauses tests (step 3.1): it set every active test
+// to PAUSED about every 2 minutes (~90 useless UPDATEs per test). "Paused"
+// is now worked out when reading (displayStatus in testStatus.db.ts).
 
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { MAIN_EXCHANGE, ROUTING_KEYS } from "../rabbitmq/topology";
@@ -23,18 +23,6 @@ const startWatchdogWorker = async () => {
         const streakConsumer = new StreakConsumer(rabbitMQClient);
         await streakConsumer.start();
         
-        const intervalId = setInterval(async () => {
-            try {
-               
-                const paused = await testStatus.autoPauseInactiveTests(INACTIVITY_THRESHOLD_SEC);
-                metrics.inc("watchdog.cycles");
-                metrics.inc("watchdog.testsPaused", Number(paused ?? 0));
-            } catch (err) {
-                console.error("Watchdog failed this cycle:", err);
-                
-            }
-        }, CHECK_INTERVAL_MS);
-
         // Step 1.5: submit saves the test, then publishes the analytics job.
         // If that publish failed, re-queue it here (repeats are harmless).
         const analyticsSweepId = setInterval(async () => {
@@ -80,7 +68,6 @@ const startWatchdogWorker = async () => {
      
         process.on("SIGTERM", () => {
             console.log("SIGTERM received. Stopping Watchdog...");
-            clearInterval(intervalId);
             clearInterval(analyticsSweepId);
             process.exit(0);
         });

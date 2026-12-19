@@ -1,5 +1,5 @@
 import { updatingTestDetailsProducer } from "../rabbitmq/producers/updateTestDetails-producer";
-import { testStatus } from "../repositories/testStatus.db";
+import { testStatus, displayStatus } from "../repositories/testStatus.db";
 import { updatingDetails } from "../types/testStatus.types";
 import ApiError from "../utils/ApiError";
 import ApiResponse from "../utils/ApiResponse";
@@ -171,7 +171,7 @@ class TestController {
       } else {
         // Submit writes COMPLETED to the DB before it returns (step 1.5),
         // so the DB status is final; no Redis check needed.
-        const latestStatus = testStatusDetails[0].status;
+        const latestStatus = displayStatus(testStatusDetails[0]);
 
         payload = {
           status: latestStatus,
@@ -353,7 +353,9 @@ class TestController {
       // ── Step 3: Group sessions by paperId ────────────────────────
       // A student may have multiple attempts on the same paper
       const sessionsByPaper: Record<string, any[]> = {};
-      for (const session of allTestSessions) {
+      for (const s of allTestSessions) {
+        // PAUSED is derived, not stored any more (step 3.1).
+        const { updated_at, ...session } = { ...s, status: displayStatus(s) };
         if (!sessionsByPaper[session.paperId]) {
           sessionsByPaper[session.paperId] = [];
         }

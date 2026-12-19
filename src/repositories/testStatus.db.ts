@@ -12,6 +12,22 @@ import { encryptPayload } from "../utils/encryption";
 import { question } from "./question.db";
 import type { AutosaveSnapshot } from "../services/autosaveStore";
 
+/**
+ * "Paused" is worked out when reading instead of written by the watchdog
+ * (step 3.1): an IN_PROGRESS test with no save for this long is shown as
+ * PAUSED. Longer than the DB save interval of autosaves (step 3.2: 10 min),
+ * so a test someone is working on never shows as paused.
+ */
+export const SHOW_AS_PAUSED_AFTER_MS = 15 * 60_000;
+
+export function displayStatus(
+  row: { status: TestState | string; updated_at?: Date | string | null },
+  now: number = Date.now(),
+): TestState | string {
+  if (row.status !== TestState.IN_PROGRESS || !row.updated_at) return row.status;
+  return now - new Date(row.updated_at).getTime() > SHOW_AS_PAUSED_AFTER_MS ? TestState.PAUSED : row.status;
+}
+
 class TestStatus {
   private db: PrismaClient;
 
@@ -626,35 +642,6 @@ class TestStatus {
   }
 
   // =================================================================
-  // 5. WATCHDOG
-  // =================================================================
-  async autoPauseInactiveTests(inactivityThresholdSeconds: number) {
-    try {
-      const cutoffTime = new Date(
-        Date.now() - inactivityThresholdSeconds * 1000,
-      );
-
-      const result = await this.db.testStatus.updateMany({
-        where: {
-          status:     TestState.IN_PROGRESS,
-          updated_at: { lt: cutoffTime },
-        },
-        data: {
-          status: TestState.PAUSED,
-        },
-      });
-
-      if (result.count > 0) {
-        console.log(`Watchdog: Auto-paused ${result.count} tests.`);
-      }
-
-      return result.count;
-    } catch (err) {
-      console.error("Error in auto-pausing inactive tests:", err);
-    }
-  }
-  
-  // =================================================================
   // 6. GET ALL TEST DETAILS FOR MULTIPLE PAPERS (newest attempt first)
   // =================================================================
   async gettingAllTestDetailsForPapers(studentId: string, paperIds: string[]) {
@@ -671,6 +658,7 @@ class TestStatus {
           timeLeft:   true,
           isAnalyzed: true,
           created_at: true,
+          updated_at: true,
         },
         orderBy: { created_at: "desc" },   // newest attempt first
       });
