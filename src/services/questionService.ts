@@ -3,7 +3,6 @@ import { optionsStoring, questionParameters } from "../types/questions.types";
 import { imageUpload } from "./imageService";
 import { questionType } from "@prisma/client";
 import { randomUUID } from "crypto";
-import { searchEngine } from "../utils/similarity";
 import { Subject } from "../utils/chapter";
 
 class QuestionCreating {
@@ -173,8 +172,6 @@ class QuestionCreating {
       let totalProcessed = 0;
       let totalFailed = 0;
       let globalQuestionCounter = 1;
-
-      await searchEngine.initialize();
 
       for (const subjectBlock of results) {
         const subjectName = subjectBlock._id;
