@@ -138,7 +138,7 @@ class UserController {
            )
         }
         catch(err : any){
-            console.log(err) ; 
+            console.error(err) ; 
             return res.status(404).json(
                new ApiError(
                 "Student profile not found. Please complete your profile setup" , err )

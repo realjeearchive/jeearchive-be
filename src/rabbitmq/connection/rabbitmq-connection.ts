@@ -90,7 +90,7 @@ class RabbitMQClient {
     if (this.connected && this.channel) return;
 
     try {
-      console.log(`Connecting to RabbitMQ... (Attempt ${this.reconnectAttempts + 1})`);
+      console.info(`Connecting to RabbitMQ... (Attempt ${this.reconnectAttempts + 1})`);
 
       if (!RABBITMQ_CONNECTION) {
         throw new Error("FATAL: RABBITMQ_CONNECTION is undefined. Check .env.dev loading.");
@@ -105,7 +105,7 @@ class RabbitMQClient {
       this.connected = true;
       this.reconnecting = false;
       this.reconnectAttempts = 0;
-      console.log("RabbitMQ Connected Successfully");
+      console.info("RabbitMQ Connected Successfully");
 
       const currentConnection = this.connection;
       const currentChannel = this.channel;
@@ -139,7 +139,7 @@ class RabbitMQClient {
       });
 
       if (this.hasConnectedOnce && this.reconnectListeners.length > 0) {
-        console.log(`Re-registering ${this.reconnectListeners.length} RabbitMQ consumer(s)...`);
+        console.info(`Re-registering ${this.reconnectListeners.length} RabbitMQ consumer(s)...`);
         for (const listener of this.reconnectListeners) {
           try {
             await listener();
@@ -193,7 +193,7 @@ class RabbitMQClient {
 
     this.reconnectAttempts++;
     const delay = this.RECONNECT_DELAY_MS * this.reconnectAttempts;
-    console.log(`Reconnecting in ${delay / 1000}s... (Attempt ${this.reconnectAttempts}/${this.MAX_RECONNECT_ATTEMPTS})`);
+    console.info(`Reconnecting in ${delay / 1000}s... (Attempt ${this.reconnectAttempts}/${this.MAX_RECONNECT_ATTEMPTS})`);
 
     await new Promise((resolve) => setTimeout(resolve, delay));
     await this.connect();
@@ -269,7 +269,7 @@ class RabbitMQClient {
   async getChannel(): Promise<Channel> {
     // If reconnection is in progress, wait until it resolves
     if (this.reconnecting) {
-      console.log("Waiting for RabbitMQ reconnection...");
+      console.info("Waiting for RabbitMQ reconnection...");
       await this.waitForReconnection();
     }
 

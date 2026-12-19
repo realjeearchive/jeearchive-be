@@ -60,7 +60,7 @@ export async function startConsumer<T = any>(mq: MqClient, opts: ConsumerOptions
       }
       void handleMessage(mq, channel, msg, opts);
     });
-    console.log(`[${opts.name}] consuming ${opts.queue}`);
+    console.info(`[${opts.name}] consuming ${opts.queue}`);
   };
   // Re-subscribe on the new channel after a reconnect. The topology is
   // re-declared by rabbitMQClient.connect() before listeners run.
@@ -84,7 +84,7 @@ async function handleMessage<T>(mq: MqClient, channel: Channel, msg: ConsumeMess
     routingKey,
     async step(name, fn) {
       if (done.has(name)) {
-        console.log(`[${opts.name}] step "${name}" already done on an earlier attempt, skipping`);
+        console.info(`[${opts.name}] step "${name}" already done on an earlier attempt, skipping`);
         return undefined;
       }
       const result = await fn();

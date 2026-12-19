@@ -1,3 +1,4 @@
+import "../lib/logSetup"; // must stay first (step 4.6)
 import express from "express";
 import { metrics, metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { testStatus } from "../repositories/testStatus.db";
@@ -37,7 +38,7 @@ const startWatchdogWorker = async () => {
                     });
                 }
                 metrics.inc("watchdog.analyticsRequeued", stuck.length);
-                if (stuck.length) console.log(`Watchdog: re-queued analytics for ${stuck.length} tests.`);
+                if (stuck.length) console.info(`Watchdog: re-queued analytics for ${stuck.length} tests.`);
             } catch (err) {
                 console.error("Watchdog analytics sweep failed:", err);
             }
@@ -62,12 +63,12 @@ const startWatchdogWorker = async () => {
         });
 
         app.listen(port, () => {
-            console.log(`Watchdog Health check listening on port ${port}`);
+            console.info(`Watchdog Health check listening on port ${port}`);
         });
 
      
         process.on("SIGTERM", () => {
-            console.log("SIGTERM received. Stopping Watchdog...");
+            console.info("SIGTERM received. Stopping Watchdog...");
             clearInterval(analyticsSweepId);
             process.exit(0);
         });

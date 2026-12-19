@@ -13,6 +13,7 @@
 // This module must stay dependency-free (it is imported by lib/database.ts).
 // =================================================================
 
+import { logRequest } from "./logger";
 import { monitorEventLoopDelay } from "perf_hooks";
 import type { Request, Response, NextFunction } from "express";
 
@@ -305,6 +306,7 @@ export function httpMetricsMiddleware(req: Request, res: Response, next: NextFun
       ? `${req.method} ${req.baseUrl}${routePath}`
       : `${req.method} ${req.baseUrl || "<unmatched>"}`;
     metrics.recordHttp(key, res.statusCode, ms);
+    logRequest(key, res.statusCode, ms, (req as any).user); // step 4.6
   });
   next();
 }
@@ -348,7 +350,7 @@ export function startMetricsLogger(roleName: string) {
       http: w.http.slice(0, 15),
       counters: w.counters,
     };
-    console.log(`[metrics] ${JSON.stringify(line)}`);
+    console.info(`[metrics] ${JSON.stringify(line)}`);
   }, sec * 1000);
   timer.unref();
 }

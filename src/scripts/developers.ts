@@ -37,7 +37,7 @@ async function main() {
         id: d.id,
       })),
     );
-    console.log(`${devs.length} Developer account(s).`);
+    console.info(`${devs.length} Developer account(s).`);
     return;
   }
 
@@ -48,14 +48,14 @@ async function main() {
     if (command === "promote") {
       if (!target.is_verified) throw new Error(`${email} has not verified their email; refusing to promote.`);
       await database.user.update({ where: { id: target.id }, data: { type: UserType.Developer } });
-      console.log(`${email} is now a Developer. They get admin access at their next login or token refresh.`);
+      console.info(`${email} is now a Developer. They get admin access at their next login or token refresh.`);
       return;
     }
 
     await database.user.update({ where: { id: target.id }, data: { type: UserType.Student } });
     await database.studentProfile.upsert({ where: { user_id: target.id }, update: {}, create: { user_id: target.id } });
     await refreshSessionService.revokeAll(target.id);
-    console.log(`${email} is now a Student and has been signed out on every device.`);
+    console.info(`${email} is now a Student and has been signed out on every device.`);
     return;
   }
 

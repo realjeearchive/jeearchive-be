@@ -1,3 +1,4 @@
+import "../lib/logSetup"; // must stay first (step 4.6)
 import express from "express"; 
 import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
@@ -9,7 +10,7 @@ import { metrics } from "../lib/metrics";
 
 const startEmailWorker = async () => {
     try {
-        console.log("Starting Email Worker Service...");
+        console.info("Starting Email Worker Service...");
 
         rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
@@ -18,7 +19,7 @@ const startEmailWorker = async () => {
         const emailConsumer = new EmailConsumer(rabbitMQClient , emailService);
         await emailConsumer.start();
         
-        console.log("Email Worker is now listening for messages...");
+        console.info("Email Worker is now listening for messages...");
 
         // Announcement emails (step 3.6): a few per minute, under a daily cap.
         let sending = false;
@@ -51,13 +52,13 @@ const startEmailWorker = async () => {
         });
 
         app.listen(port, () => {
-            console.log(`Health check server listening on port ${port}`);
+            console.info(`Health check server listening on port ${port}`);
         });
         
 
         
         process.on("SIGTERM", async () => {
-            console.log("SIGTERM received. Closing...");
+            console.info("SIGTERM received. Closing...");
             process.exit(0);
         });
 

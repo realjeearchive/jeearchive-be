@@ -39,7 +39,7 @@ class BackblazeService {
         );
       }
       this.bucketId = bucket.bucketId;
-      console.log(`Connected to Backblaze. Bucket ID: ${this.bucketId}`);
+      console.info(`Connected to Backblaze. Bucket ID: ${this.bucketId}`);
       
     } catch (err) {
       console.error("Backblaze Authorization Failed:", err);

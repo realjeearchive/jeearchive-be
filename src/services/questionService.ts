@@ -176,7 +176,7 @@ class QuestionCreating {
       for (const subjectBlock of results) {
         const subjectName = subjectBlock._id;
         const questionsArray = subjectBlock.questions;
-        console.log(
+        console.info(
           `Processing Subject: ${subjectName} with ${questionsArray.length} questions.`,
         );
 

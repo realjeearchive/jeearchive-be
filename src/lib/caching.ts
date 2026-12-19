@@ -7,7 +7,7 @@ import redisManager from "./redisManager";
 
 class CacheService {
   constructor() {
-    console.log("CacheService initialized (Routing via Dashboard Ring)");
+    console.info("CacheService initialized (Routing via Dashboard Ring)");
   }
 
   private getClientForKey(key: string) {

@@ -1,3 +1,4 @@
+import "../lib/logSetup"; // must stay first (step 4.6)
 import express from "express"; 
 import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
@@ -9,7 +10,7 @@ import { REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD } from "../confi
 
 const testEvaluationWorker = async () => {
     try {
-        console.log("Starting Test Evalution Worker Service...");
+        console.info("Starting Test Evalution Worker Service...");
 
         rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
@@ -22,7 +23,7 @@ const testEvaluationWorker = async () => {
         const updateFinalEvaluation = new UpdateFinalEvaluationConsumer(rabbitMQClient);
         await updateFinalEvaluation.start();
         
-        console.log("Evalution Worker is now listening for messages...");
+        console.info("Evalution Worker is now listening for messages...");
 
       
         const app = express();
@@ -41,13 +42,13 @@ const testEvaluationWorker = async () => {
         });
 
         app.listen(port, () => {
-            console.log(`Health check server listening on port ${port}`);
+            console.info(`Health check server listening on port ${port}`);
         });
         
 
         
         process.on("SIGTERM", async () => {
-            console.log("SIGTERM received. Closing...");
+            console.info("SIGTERM received. Closing...");
             process.exit(0);
         });
 

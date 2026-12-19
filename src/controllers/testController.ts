@@ -73,7 +73,7 @@ class TestController {
         .json(new ApiResponse("Your question + test result", encryptPayload(dbSessionData)));
     } catch (err: any) {
 
-      console.log(err) ; 
+      console.error(err) ; 
       return res
         .status(500)
         .json(new ApiError("Error in getting question details", err));

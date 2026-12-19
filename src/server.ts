@@ -1,3 +1,4 @@
+import "./lib/logSetup"; // must stay first (step 4.6)
 import express, { Request, Response } from "express";
 import cors from "cors";
 import { corsOptions } from "./config/cors";
@@ -124,7 +125,7 @@ app.use(bodyErrorHandler);
 // ==========================================
 // Bind to port immediately so Render health checks pass without timing out
 app.listen(Number(port), "0.0.0.0", () => {
-  console.log(`   API Server is running on port ${port}`);
+  console.info(`   API Server is running on port ${port}`);
 });
 
 const initializeServices = async () => {
@@ -136,21 +137,21 @@ const initializeServices = async () => {
   );
 
   try {
-    console.log("Connecting to RabbitMQ...");
+    console.info("Connecting to RabbitMQ...");
     await rabbitMQClient.connect();
 
-    console.log("Loading Question Bitmap Registry...");
+    console.info("Loading Question Bitmap Registry...");
     await questionBitmapRegistry.load();
      
-    console.log("Connecting the database..."); 
+    console.info("Connecting the database..."); 
     await database ; 
     
-    console.log("Connected With Database Successfully...");
+    console.info("Connected With Database Successfully...");
 
     
 
-    console.log(`   - Search Engine: Ready`);
-    console.log(`   - Streak Cron:   Active (00:05 AM)`);
+    console.info(`   - Search Engine: Ready`);
+    console.info(`   - Streak Cron:   Active (00:05 AM)`);
   } catch (error) {
     console.error("Error during background service initialization:", error);
   }

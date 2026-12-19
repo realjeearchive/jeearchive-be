@@ -43,7 +43,7 @@ class RedisManager {
       });
 
       instance.on("connect", function () {
-        console.log(`Redis Connected Successfully [${identifier}]`);
+        console.info(`Redis Connected Successfully [${identifier}]`);
       });
 
       await instance.connect();
@@ -65,12 +65,12 @@ class RedisManager {
       const identifier = configs[i].type === 2 ? redactUrl(configs[i].url) : configs[i].host;
       // Adding the same node twice would open a second connection and skew the ring.
       if (this.authRing.getConfigByIdentifier(configs[i])) {
-        console.log(`Node already in AUTH Ring, skipping: ${identifier}`);
+        console.info(`Node already in AUTH Ring, skipping: ${identifier}`);
         continue;
       }
       const client = await this.connect(configs[i]);
       this.authRing.addNode(configs[i], client);
-      console.log(`Added node to AUTH Ring: ${identifier}`);
+      console.info(`Added node to AUTH Ring: ${identifier}`);
       metrics.registerRedis(`ring:auth:${this.authRing.getActiveNodes().length}`, client as any);
     }
 
@@ -87,12 +87,12 @@ class RedisManager {
       const identifier = configs[i].type === 2 ? redactUrl(configs[i].url) : configs[i].host;
       // Adding the same node twice would open a second connection and skew the ring.
       if (this.dashboardRing.getConfigByIdentifier(configs[i])) {
-        console.log(`Node already in DASHBOARD Ring, skipping: ${identifier}`);
+        console.info(`Node already in DASHBOARD Ring, skipping: ${identifier}`);
         continue;
       }
       const client = await this.connect(configs[i]);
       this.dashboardRing.addNode(configs[i], client);
-      console.log(`Added node to DASHBOARD Ring: ${identifier}`);
+      console.info(`Added node to DASHBOARD Ring: ${identifier}`);
       metrics.registerRedis(`ring:dashboard:${this.dashboardRing.getActiveNodes().length}`, client as any);
     }
 
@@ -106,7 +106,7 @@ class RedisManager {
   // ==========================================
 
   private async rebalanceRing(ring: HashRingService, oldConfigs: RedisInstanceConfig[]) {
-    console.log(`[Rebalance] Starting DUMP/RESTORE key migration logic...`);
+    console.info(`[Rebalance] Starting DUMP/RESTORE key migration logic...`);
     let migratedCount = 0;
 
     for (const oldConfig of oldConfigs) {
@@ -132,11 +132,11 @@ class RedisManager {
         console.error(`Error migrating keys from ${identifier}:`, err);
       }
     }
-    console.log(`[Rebalance] Successfully migrated ${migratedCount} misplaced keys.`);
+    console.info(`[Rebalance] Successfully migrated ${migratedCount} misplaced keys.`);
   }
 
   private async drainNode(ring: HashRingService, dyingClient: RedisClientType) {
-    console.log(`[Drain] Migrating all keys off dying node to survivors...`);
+    console.info(`[Drain] Migrating all keys off dying node to survivors...`);
     let migratedCount = 0;
 
     try {
@@ -156,7 +156,7 @@ class RedisManager {
     } catch (err: any) {
       console.error(`[Drain] Error draining keys from dying node:`, err);
     }
-    console.log(`[Drain] Successfully drained ${migratedCount} keys.`);
+    console.info(`[Drain] Successfully drained ${migratedCount} keys.`);
   }
 
   // ==========================================
@@ -260,13 +260,13 @@ class RedisManager {
   // SHUTDOWN
   // ==========================================
   public async disconnectAll() {
-    console.log("Disconnecting Auth Ring...");
+    console.info("Disconnecting Auth Ring...");
     await this.authRing.disconnectAll();
 
-    console.log("Disconnecting Dashboard Ring...");
+    console.info("Disconnecting Dashboard Ring...");
     await this.dashboardRing.disconnectAll();
 
-    console.log("All Redis clusters shut down successfully.");
+    console.info("All Redis clusters shut down successfully.");
   }
   // 1. Saare active Redis nodes dekhne ke liye
   public getActiveClusters() {

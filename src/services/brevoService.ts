@@ -68,7 +68,7 @@ class Brevo implements INotificationService {
       
       // Force rotation if this account has reached our internal limit
       if (account.sentCount >= MAX_EMAILS_PER_ACCOUNT) {
-        console.log(`🔻 Account #${this.currentKeyIndex + 1} reached internal limit of ${MAX_EMAILS_PER_ACCOUNT}. Switching to next...`);
+        console.info(`🔻 Account #${this.currentKeyIndex + 1} reached internal limit of ${MAX_EMAILS_PER_ACCOUNT}. Switching to next...`);
         this.currentKeyIndex = (this.currentKeyIndex + 1) % BREVO_ACCOUNTS.length;
         attempts++;
         continue;
@@ -108,7 +108,7 @@ class Brevo implements INotificationService {
         // 5. Update logic to check for quota/credit errors
         // Removed status === 400 as it's typically for bad requests (e.g., unverified sender, invalid format), not quota issues.
         if (status === 402 || status === 429 || errorMsg.toLowerCase().includes("credit") || errorMsg.toLowerCase().includes("exhausted") || errorMsg.toLowerCase().includes("limit")) {
-          console.log(`🔻 Account #${this.currentKeyIndex + 1} Quota Empty. Switching to next...`);
+          console.info(`🔻 Account #${this.currentKeyIndex + 1} Quota Empty. Switching to next...`);
           
           this.currentKeyIndex = (this.currentKeyIndex + 1) % BREVO_ACCOUNTS.length;
           

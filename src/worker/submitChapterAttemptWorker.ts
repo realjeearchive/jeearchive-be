@@ -1,3 +1,4 @@
+import "../lib/logSetup"; // must stay first (step 4.6)
 import express from "express";
 import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
@@ -11,7 +12,7 @@ import { practiceDbIntervalMs } from "../services/chapterWiseCacheService";
 
 const startSubmitChapterWorker = async () => {
   try {
-    console.log("Starting Submit Chapter Attempt Worker Service...");
+    console.info("Starting Submit Chapter Attempt Worker Service...");
 
     rabbitMQClient.setExitOnFailure(true);
     await rabbitMQClient.connect();
@@ -26,7 +27,7 @@ const startSubmitChapterWorker = async () => {
     const submitConsumer = new SubmitChapterAttemptConsumer(rabbitMQClient);
     await submitConsumer.start();
 
-    console.log("Submit Chapter Worker is now listening for messages...");
+    console.info("Submit Chapter Worker is now listening for messages...");
 
     // Practice write-behind (step 3.4): write students whose attempts have
     // waited PRACTICE_DB_INTERVAL_SEC. Runs even when that is 0, so attempts
@@ -44,7 +45,7 @@ const startSubmitChapterWorker = async () => {
       }
     }, 60_000);
     if (practiceDbIntervalMs() > 0) {
-      console.log(`Practice write-behind on: DB within ${practiceDbIntervalMs() / 1000}s of a student's first waiting attempt.`);
+      console.info(`Practice write-behind on: DB within ${practiceDbIntervalMs() / 1000}s of a student's first waiting attempt.`);
     }
 
     const app = express();
@@ -60,11 +61,11 @@ const startSubmitChapterWorker = async () => {
     });
 
     app.listen(port, () => {
-      console.log(`Health check server listening on port ${port}`);
+      console.info(`Health check server listening on port ${port}`);
     });
 
     process.on("SIGTERM", async () => {
-      console.log("SIGTERM received. Closing Submit Chapter Worker...");
+      console.info("SIGTERM received. Closing Submit Chapter Worker...");
       process.exit(0);
     });
   } catch (error) {

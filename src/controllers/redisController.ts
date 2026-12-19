@@ -71,7 +71,7 @@ export class RedisController {
       // A paper has two cached copies (with and without answers, step 2.3).
       const keys = key.startsWith("PaperData:") ? [key.replace(/:student$/, ""), key.replace(/:student$/, "") + ":student"] : [key];
       const deleted = await questionRedisclient.del(keys);
-      console.log(`[Admin] Deleted cache key(s): ${keys.join(", ")} by user ${req.user}`);
+      console.info(`[Admin] Deleted cache key(s): ${keys.join(", ")} by user ${req.user}`);
       return deleted > 0
         ? res.status(200).json(new ApiResponse(`Deleted: ${keys.join(", ")}`))
         : res.status(404).json(new ApiError(`Key not found: ${key}`, 404));

@@ -1,3 +1,4 @@
+import "../lib/logSetup"; // must stay first (step 4.6)
 import express from "express";
 import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
@@ -10,7 +11,7 @@ import { autosaveDbIntervalMs } from "../services/autosaveStore";
 
 const startUpdateWorker = async () => {
     try {
-        console.log("Starting Update Test Details Worker Service...");
+        console.info("Starting Update Test Details Worker Service...");
 
         rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
@@ -22,7 +23,7 @@ const startUpdateWorker = async () => {
         const updateConsumer = new UpdateTestDetailsConsumer(rabbitMQClient);
         await updateConsumer.start();
         
-        console.log("Update Worker is now listening for messages...");
+        console.info("Update Worker is now listening for messages...");
 
         // Write-behind (step 3.2): write tests that stopped autosaving.
         let sweepId: NodeJS.Timeout | undefined;
@@ -39,7 +40,7 @@ const startUpdateWorker = async () => {
                     running = false;
                 }
             }, 60_000);
-            console.log(`Autosave write-behind on: DB every ${autosaveDbIntervalMs() / 1000}s per test.`);
+            console.info(`Autosave write-behind on: DB every ${autosaveDbIntervalMs() / 1000}s per test.`);
         }
 
      
@@ -59,12 +60,12 @@ const startUpdateWorker = async () => {
         });
 
         app.listen(port, () => {
-            console.log(`Health check server listening on port ${port}`);
+            console.info(`Health check server listening on port ${port}`);
         });
 
   
         process.on("SIGTERM", async () => {
-            console.log("SIGTERM received. Closing Update Worker...");
+            console.info("SIGTERM received. Closing Update Worker...");
             if (sweepId) clearInterval(sweepId);
             process.exit(0);
         });

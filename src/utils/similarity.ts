@@ -148,7 +148,7 @@ export class ChapterSearchEngine {
     this.retryAt = Date.now() + RETRY_MISSING_MS;
 
     this.isInitialized = true;
-    console.log(
+    console.info(
       `Index Ready! Loaded ${this.index.length} chapters (${tasks.length - toEmbed.length} from cache, ` +
         `${toEmbed.length - this.missing.length} from Nomic, ${this.missing.length} failed) in ${(Date.now() - startTime) / 1000}s`,
     );

@@ -62,7 +62,7 @@ export async function ensureRedisRings(
       try {
         if (name === "auth") await redisManager.addAuthInstances([{ ...config }]);
         else await redisManager.addDashboardInstances([{ ...config }]);
-        console.log(`[redis] ${name} ring ready (attempt ${attempt})`);
+        console.info(`[redis] ${name} ring ready (attempt ${attempt})`);
         break;
       } catch (err: any) {
         if (attempt >= maxAttempts) throw err;

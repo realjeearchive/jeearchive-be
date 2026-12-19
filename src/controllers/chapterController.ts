@@ -43,7 +43,7 @@ class ChapterController {
       await chapter.addingChapter(payload);
       res.status(200).json(new ApiResponse("Chapter is added successfully"));
     } catch (err: any) {
-      console.log(err);
+      console.error(err);
       res.status(500).json(new ApiError("Error in adding the chapter", err));
     }
   };

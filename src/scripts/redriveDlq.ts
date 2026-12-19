@@ -41,7 +41,7 @@ async function main() {
     const line = `attempts=${h["x-attempt"] ?? "?"} failedAt=${failedAt} key=${routingKey} error=${h["x-last-error"] ?? "?"}`;
 
     if (dryRun) {
-      console.log(`[dry-run] ${line}`);
+      console.info(`[dry-run] ${line}`);
       held.push(msg); // returned to the DLQ below
       continue;
     }
@@ -52,11 +52,11 @@ async function main() {
     });
     channel.ack(msg); // only after the broker confirmed the copy
     moved++;
-    console.log(`re-driven: ${line}`);
+    console.info(`re-driven: ${line}`);
   }
 
   for (const msg of held) channel.nack(msg, false, true);
-  console.log(dryRun ? `${held.length} message(s) waiting in ${source}` : `moved ${moved} message(s) from ${source} to ${queue}`);
+  console.info(dryRun ? `${held.length} message(s) waiting in ${source}` : `moved ${moved} message(s) from ${source} to ${queue}`);
   // Give the broker a moment to process the acks/nacks before exiting.
   await new Promise((r) => setTimeout(r, 500));
   process.exit(0);

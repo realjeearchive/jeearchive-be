@@ -1,3 +1,4 @@
+import "../lib/logSetup"; // must stay first (step 4.6)
 import express from "express"; 
 import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
@@ -6,7 +7,7 @@ import { EMAIL_ADDING_WORKER_PORT } from "../config/env";
 
 const startEmailAddingWorker = async () => {
     try {
-        console.log("Starting Email Adding Worker Service...");
+        console.info("Starting Email Adding Worker Service...");
 
         rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
@@ -15,7 +16,7 @@ const startEmailAddingWorker = async () => {
         const emailAddingConsumer = new EmailAddingConsumer(rabbitMQClient) ; 
         await emailAddingConsumer.start() ; 
         
-        console.log("Email Adding Worker is now listening for messages...");
+        console.info("Email Adding Worker is now listening for messages...");
 
       
         const app = express();
@@ -34,13 +35,13 @@ const startEmailAddingWorker = async () => {
         });
 
         app.listen(port, () => {
-            console.log(`Health check server listening on port ${port}`);
+            console.info(`Health check server listening on port ${port}`);
         });
         
 
         
         process.on("SIGTERM", async () => {
-            console.log("SIGTERM received. Closing...");
+            console.info("SIGTERM received. Closing...");
             process.exit(0);
         });
 

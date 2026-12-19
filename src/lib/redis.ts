@@ -30,18 +30,18 @@ class RedisConfig {
    
 
     this.questionBitMapclient.on("error", (err: any) =>
-      console.log("Questions Bit Map Redis Client Error:", err),
+      console.error("Questions Bit Map Redis Client Error:", err),
     );
     this.questionBitMapclient.on("connect", () =>
-      console.log("Questions Bit Map Redis Connected Successfully"),
+      console.info("Questions Bit Map Redis Connected Successfully"),
     );
     
     this.questionsClient.on("error"  , (err : any) => 
-      console.log("Questions Redis Client Error:" , err)
+      console.error("Questions Redis Client Error:" , err)
     ) ;  
 
     this.questionsClient.on("connect" , () => 
-      console.log("Questions Redis Connected")  
+      console.info("Questions Redis Connected")  
     )
     
     metrics.registerRedis("bitmap(REDIS_HOST)", this.questionBitMapclient as any);

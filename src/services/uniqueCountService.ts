@@ -74,7 +74,7 @@ class QuestionBitmapRegistry {
   async load(): Promise<void> {
     if (this.loaded) return;
 
-    console.log("[QuestionBitmapRegistry] Loading question index...");
+    console.info("[QuestionBitmapRegistry] Loading question index...");
 
     const questions = await this.db.questions.findMany({
       select: { id: true },
@@ -96,7 +96,7 @@ class QuestionBitmapRegistry {
         this.questionToIndex.set(questionId, index);
         this.indexToQuestion.set(index, questionId);
       }
-      console.log(
+      console.info(
         `[QuestionBitmapRegistry] Restored ${this.questionToIndex.size} questions from Redis.`
       );
     } else {
@@ -111,7 +111,7 @@ class QuestionBitmapRegistry {
       pipeline.set(this.COUNTER_KEY, (questions.length - 1).toString());
       await pipeline.exec();
 
-      console.log(
+      console.info(
         `[QuestionBitmapRegistry] Built fresh index for ${questions.length} questions.`
       );
     }
@@ -138,7 +138,7 @@ class QuestionBitmapRegistry {
     this.questionToIndex.set(questionId, newIndex);
     this.indexToQuestion.set(newIndex, questionId);
 
-    console.log(
+    console.info(
       `[QuestionBitmapRegistry] Registered new question ${questionId} at bit index ${newIndex}.`
     );
 

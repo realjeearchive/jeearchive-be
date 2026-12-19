@@ -120,7 +120,7 @@ class TestSyncService {
       orderBy: { created_at: "asc" },
     });
 
-    console.log(`[TestSync] Backfilling ${unanalyzed.length} unanalyzed tests`);
+    console.info(`[TestSync] Backfilling ${unanalyzed.length} unanalyzed tests`);
 
     const CHUNK_SIZE = 10;
     for (let i = 0; i < unanalyzed.length; i += CHUNK_SIZE) {
@@ -140,7 +140,7 @@ class TestSyncService {
       await Promise.all(chunkPromises);
     }
 
-    console.log(
+    console.info(
       `[TestSync] Backfill done — processed: ${processed}, failed: ${failed}`,
     );
     return { processed, failed };

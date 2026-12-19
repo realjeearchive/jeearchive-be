@@ -63,7 +63,7 @@ class BookMarked {
         },
       });
     } catch (err: any) {
-      console.log(err) ; 
+      console.error(err) ; 
       throw err;
     }
   }
