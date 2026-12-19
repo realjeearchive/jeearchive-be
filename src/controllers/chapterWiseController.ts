@@ -9,6 +9,8 @@ import ApiResponse from "../utils/ApiResponse";
 import { chapterWiseCacheService } from "../services/chapterWiseCacheService";
 import { updateChapterAttemptProducer } from "../rabbitmq/producers/updateChapterAttempt-producer";
 import { submitChapterAttemptProducer } from "../rabbitmq/producers/submitChapterAttempt-producer";
+import { practiceDbIntervalMs } from "../services/chapterWiseCacheService";
+import { randomUUID } from "crypto";
 import { AttemptStatus, SubjectName } from "@prisma/client";
 import { chapter } from "../repositories/chapter.db";
 import { chapterWisePractice } from "../repositories/chapterWisePractice.db";
@@ -258,8 +260,27 @@ class ChapterWiseController {
         examName: result.examName,
       };
 
-      await chapterWiseCacheService.upsertAttemptData(userId, questionId, payload);
-      await submitChapterAttemptProducer.submitAttemptData(payload);
+      // ── Step 3.4: Redis first (readers show it at once), then the DB ──
+      const attempt = { ...payload, attemptId: randomUUID(), timestamp: Date.now() };
+      let inRedis = false;
+      try {
+        await chapterWiseCacheService.addPending(userId, questionId, attempt);
+        inRedis = true;
+      } catch (err: any) {
+        console.error("[Submit] Redis pending save failed, queue only:", err?.message ?? err);
+      }
+
+      let queued = false;
+      if (inRedis && practiceDbIntervalMs() > 0) {
+        // Write-behind: the worker's sweep writes it within the interval.
+        try {
+          await chapterWiseCacheService.markDirty(userId, attempt.timestamp);
+          queued = true;
+        } catch (err: any) {
+          console.error("[Submit] markDirty failed, queueing now:", err?.message ?? err);
+        }
+      }
+      if (!queued) await submitChapterAttemptProducer.submitAttemptData(attempt);
      
 
       return res.status(200).json(

@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient, ExamName, SubjectName, questionType } from "@prisma/client";
 import { randomUUID } from "crypto";
+import type { PendingAttempt } from "../services/chapterWiseCacheService";
 import { database } from "../lib/database";
 import {
   SubjectStats,
@@ -533,215 +534,29 @@ class Analytics {
   // PRACTICE ANALYTICS
   // ══════════════════════════════════════════════════════════════════════════
 
-  async persistPracticeAnalytics(
-    studentId: string,
-    subjectId: string,
-    result: {
-      questionId:    string;
-      verdict:       string;
-      marks:         number;
-      positiveMarks: number;
-      type:          string;
-      timeSpent:     number;
-      userAnswer:    string[];
-      isVisited:     boolean;
-      chapterId:     string | null;
-      examName:      string | null;
-    },
-    options: { persistAttemptRecord?: boolean } = {},
-  ): Promise<void> {
-    if (!result.isVisited) return;
-
-    const isCorrect = result.verdict === "correct";
-    const shouldPersistAttemptRecord = options.persistAttemptRecord ?? true;
-
-    await this.db.$transaction(async (tx) => {
-      const _tx    = tx as unknown as PrismaClient;
-      const now    = new Date();
-      const today  = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-
-      await Promise.all([
-        // Attempt record
-        shouldPersistAttemptRecord
-          ? _tx.chapterWiseQuestionAttemptStatus.create({
-              data: {
-                questionId:     result.questionId,
-                studentId,
-                questionStatus: result.isVisited ? "answered" : "notAnswered",
-                isCorrect,
-                marksObtained:  result.marks,
-                timeSpent:      result.timeSpent,
-                userAnswer:     result.userAnswer,
-                isAnalyzed:     true,
-              },
-            })
-          : Promise.resolve(),
-
-        // Overall
-        _tx.studentOverallAnalytics.upsert({
-          where:  { studentId },
-          create: {
-            studentId,
-            practiceAttempts:       1,
-            practiceTimeSpent:      result.timeSpent,
-            practiceMarksEarned:    result.marks,
-            practiceMaxPossible:    result.positiveMarks,
-            uniquePracticeAttempts: 1,
-          },
-          update: {
-            practiceAttempts:       { increment: 1 },
-            practiceTimeSpent:      { increment: result.timeSpent },
-            practiceMarksEarned:    { increment: result.marks },
-            practiceMaxPossible:    { increment: result.positiveMarks },
-            uniquePracticeAttempts: { increment: 1 },
-            updated_at: new Date(),
-          },
-        }),
-
-        // Subject
-        _tx.subjectAnalytics.upsert({
-          where:  { studentId_subjectId: { studentId, subjectId } },
-          create: {
-            studentId,
-            subjectId,
-            practiceAttempts:    1,
-            practiceTimeSpent:   result.timeSpent,
-            practiceMarksEarned: result.marks,
-            practiceMaxPossible: result.positiveMarks,
-          },
-          update: {
-            practiceAttempts:    { increment: 1 },
-            practiceTimeSpent:   { increment: result.timeSpent },
-            practiceMarksEarned: { increment: result.marks },
-            practiceMaxPossible: { increment: result.positiveMarks },
-            updated_at: new Date(),
-          },
-        }),
-
-        // Question type
-        _tx.studentQuestionAnalytics.upsert({
-          where:  { studentId_questioType: { studentId, questioType: result.type as questionType } },
-          create: {
-            studentId,
-            questioType:         result.type as questionType,
-            practiceAttempts:    1,
-            practiceTimeSpent:   result.timeSpent,
-            practiceMarksEarned: result.marks,
-            practiceMaxPossible: result.positiveMarks,
-          },
-          update: {
-            practiceAttempts:    { increment: 1 },
-            practiceTimeSpent:   { increment: result.timeSpent },
-            practiceMarksEarned: { increment: result.marks },
-            practiceMaxPossible: { increment: result.positiveMarks },
-            updated_at: new Date(),
-          },
-        }),
-
-        // Daily log
-        _tx.dailyActivityLog.upsert({
-          where:  { studentId_date: { studentId, date: today } },
-          create: {
-            studentId,
-            date:             today,
-            questionsSolved:  1,
-            questionsCorrect: isCorrect ? 1 : 0,
-            timeSpent:        result.timeSpent,
-          },
-          update: {
-            questionsSolved:  { increment: 1 },
-            questionsCorrect: { increment: isCorrect ? 1 : 0 },
-            timeSpent:        { increment: result.timeSpent },
-          },
-        }),
-
-        result.examName
-          ? _tx.examAnalytics.upsert({
-              where: {
-                studentId_examName: {
-                  studentId,
-                  examName: result.examName as ExamName,
-                },
-              },
-              create: {
-                studentId,
-                examName: result.examName as ExamName,
-                practiceAttempts: 1,
-                practiceTimeSpent: result.timeSpent,
-                practiceMarksEarned: result.marks,
-                practiceMaxPossible: result.positiveMarks,
-              },
-              update: {
-                practiceAttempts: { increment: 1 },
-                practiceTimeSpent: { increment: result.timeSpent },
-                practiceMarksEarned: { increment: result.marks },
-                practiceMaxPossible: { increment: result.positiveMarks },
-                updated_at: new Date(),
-              },
-            })
-          : Promise.resolve(),
-
-        // Chapter (only if both chapterId and examName present)
-        result.chapterId && result.examName
-          ? (() => {
-              const isJeeMain     = result.examName === "JEE_MAIN";
-              const isJeeAdvanced = result.examName === "JEE_ADVANCED";
-              const isWrong       = result.verdict === "wrong";
-              const isPartial     = result.verdict === "partial";
-
-              const mainC = isJeeMain ? {
-                practiceJeeMainAttempts:    1,
-                practiceJeeMainTimeSpent:   result.timeSpent,
-                practiceJeeMainMarksEarned: result.marks,
-                practiceJeeMainMaxPossible: result.positiveMarks,
-                practiceJeeMainCorrect:     isCorrect  ? 1 : 0,
-                practiceJeeMainWrong:       isWrong    ? 1 : 0,
-                practiceJeeMainPartial:     isPartial  ? 1 : 0,
-              } : {};
-
-              const advC = isJeeAdvanced ? {
-                practiceJeeAdvancedAttempts:    1,
-                practiceJeeAdvancedTimeSpent:   result.timeSpent,
-                practiceJeeAdvancedMarksEarned: result.marks,
-                practiceJeeAdvancedMaxPossible: result.positiveMarks,
-                practiceJeeAdvancedCorrect:     isCorrect  ? 1 : 0,
-                practiceJeeAdvancedWrong:       isWrong    ? 1 : 0,
-                practiceJeeAdvancedPartial:     isPartial  ? 1 : 0,
-              } : {};
-
-              const mainU = isJeeMain ? {
-                practiceJeeMainAttempts:    { increment: 1 },
-                practiceJeeMainTimeSpent:   { increment: result.timeSpent },
-                practiceJeeMainMarksEarned: { increment: result.marks },
-                practiceJeeMainMaxPossible: { increment: result.positiveMarks },
-                practiceJeeMainCorrect:     { increment: isCorrect  ? 1 : 0 },
-                practiceJeeMainWrong:       { increment: isWrong    ? 1 : 0 },
-                practiceJeeMainPartial:     { increment: isPartial  ? 1 : 0 },
-              } : {};
-
-              const advU = isJeeAdvanced ? {
-                practiceJeeAdvancedAttempts:    { increment: 1 },
-                practiceJeeAdvancedTimeSpent:   { increment: result.timeSpent },
-                practiceJeeAdvancedMarksEarned: { increment: result.marks },
-                practiceJeeAdvancedMaxPossible: { increment: result.positiveMarks },
-                practiceJeeAdvancedCorrect:     { increment: isCorrect  ? 1 : 0 },
-                practiceJeeAdvancedWrong:       { increment: isWrong    ? 1 : 0 },
-                practiceJeeAdvancedPartial:     { increment: isPartial  ? 1 : 0 },
-              } : {};
-
-              return _tx.chapterAnalytics.upsert({
-                where:  { studentId_chapterId: { studentId, chapterId: result.chapterId! } },
-                create: { studentId, chapterId: result.chapterId!, ...mainC, ...advC },
-                update: { ...mainU, ...advU, updated_at: new Date() },
-              });
-            })()
-          : Promise.resolve(),
-      ]);
+  /**
+   * Writes practice attempts and their running totals (step 3.4), each
+   * attempt exactly once: rows already in the DB (same attemptId) are
+   * skipped, so a retried message or a repeated flush adds nothing.
+   * One transaction: 1 read + 1 attempt INSERT + up to 6 multi-row upserts,
+   * for any number of attempts. Before: ~17 statements per attempt.
+   * Returns how many attempts were new.
+   */
+  async persistPracticeAttempts(studentId: string, attempts: PendingAttempt[]): Promise<number> {
+    const byId = new Map(attempts.filter((a) => a?.attemptId && a.questionId).map((a) => [a.attemptId, a]));
+    if (!byId.size) return 0;
+    return this.db.$transaction(async (tx) => {
+      const existing = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT id FROM chapterWiseQuestionAttemptStatus WHERE id IN (${Prisma.join([...byId.keys()])})`);
+      for (const { id } of existing) byId.delete(id);
+      const fresh = [...byId.values()];
+      if (!fresh.length) return 0;
+      const now = new Date();
+      for (const stmt of [practiceAttemptsInsert(studentId, fresh), ...practiceTotalsUpserts(studentId, fresh, now)]) {
+        await tx.$executeRaw(stmt);
+      }
+      return fresh.length;
     });
-
-
-
-    
   }
 
 
@@ -856,4 +671,106 @@ export function examTotalsUpsert(studentId: string, report: SummaryReport, now: 
       testMaxPossible = testMaxPossible + VALUES(testMaxPossible),
       testsCompleted = testsCompleted + 1,
       updated_at = VALUES(updated_at)`;
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// Practice attempts (step 3.4). Same totals as the old per-attempt upserts:
+// attempts without subjectId/type get a row but no totals; exam totals need
+// examName; chapter totals need chapterId + examName.
+// ════════════════════════════════════════════════════════════════════════════
+
+const practiceVerdict = (a: PendingAttempt) => a.verdict ?? (a.isCorrect ? "correct" : "wrong");
+const practiceMarks = (a: PendingAttempt) => num(a.marksObtained ?? a.marks ?? 0);
+
+/** The attempt rows themselves (id = attemptId). */
+export function practiceAttemptsInsert(studentId: string, attempts: PendingAttempt[]): Prisma.Sql {
+  const rows = attempts.map((a) => Prisma.sql`(${a.attemptId}, ${a.questionId}, ${studentId},
+    ${a.status || "answered"}, ${a.isCorrect ? 1 : 0}, ${practiceMarks(a)}, ${int(a.timeSpent)},
+    ${JSON.stringify(Array.isArray(a.userAnswer) ? a.userAnswer.map(String) : [])},
+    ${sqlTime(new Date(a.timestamp || Date.now()))}, 0)`);
+  return Prisma.sql`
+    INSERT INTO chapterWiseQuestionAttemptStatus
+      (id, questionId, studentId, questionStatus, isCorrect, marksObtained, timeSpent, userAnswer, created_at, isAnalyzed)
+    VALUES ${Prisma.join(rows)}`;
+}
+
+type Sums = { n: number; time: number; marks: number; max: number; correct: number; wrong: number; partial: number };
+const emptySums = (): Sums => ({ n: 0, time: 0, marks: 0, max: 0, correct: 0, wrong: 0, partial: 0 });
+function addTo(map: Map<string, Sums>, key: string, a: PendingAttempt) {
+  const s = map.get(key) ?? emptySums();
+  addSums(s, a);
+  map.set(key, s);
+}
+function addSums(s: Sums, a: PendingAttempt) {
+  const v = practiceVerdict(a);
+  s.n += 1;
+  s.time += int(a.timeSpent);
+  s.marks += practiceMarks(a);
+  s.max += num(a.positiveMarks);
+  s.correct += v === "correct" ? 1 : 0;
+  s.wrong += v === "wrong" ? 1 : 0;
+  s.partial += v === "partial" ? 1 : 0;
+}
+
+const PRACTICE_COLS = ["practiceAttempts", "practiceTimeSpent", "practiceMarksEarned", "practiceMaxPossible"];
+const addCols = (cols: string[]) => cols.map((c) => `${c} = ${c} + VALUES(${c})`).join(", ");
+const sumVals = (s: Sums) => Prisma.sql`${s.n}, ${s.time}, ${s.marks}, ${s.max}`;
+
+/** Running totals for a batch of new practice attempts: one upsert per table. */
+export function practiceTotalsUpserts(studentId: string, attempts: PendingAttempt[], now: Date): Prisma.Sql[] {
+  const counted = attempts.filter((a) => a.subjectId && a.type);
+  if (!counted.length) return [];
+  const t = sqlTime(now);
+  const overall = new Map<string, Sums>(), subject = new Map<string, Sums>(), qtype = new Map<string, Sums>();
+  const day = new Map<string, Sums>(), exam = new Map<string, Sums>(), chapter = new Map<string, { main: Sums; adv: Sums }>();
+  for (const a of counted) {
+    addTo(overall, "all", a);
+    addTo(subject, String(a.subjectId), a);
+    addTo(qtype, String(a.type), a);
+    const d = new Date(a.timestamp || now.getTime());
+    addTo(day, sqlTime(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))), a);
+    if (a.examName) addTo(exam, String(a.examName), a);
+    if (a.chapterId && a.examName) {
+      // Other exams still get the (empty) row, as before.
+      const c = chapter.get(a.chapterId) ?? { main: emptySums(), adv: emptySums() };
+      if (a.examName === "JEE_MAIN") addSums(c.main, a);
+      if (a.examName === "JEE_ADVANCED") addSums(c.adv, a);
+      chapter.set(a.chapterId, c);
+    }
+  }
+  const o = overall.get("all")!;
+  const out: Prisma.Sql[] = [
+    Prisma.sql`
+      INSERT INTO StudentOverallAnalytics (id, studentId, ${Prisma.raw(PRACTICE_COLS.join(", "))}, uniquePracticeAttempts, updated_at)
+      VALUES (${randomUUID()}, ${studentId}, ${sumVals(o)}, ${o.n}, ${t})
+      ON DUPLICATE KEY UPDATE ${Prisma.raw(addCols([...PRACTICE_COLS, "uniquePracticeAttempts"]))}, updated_at = VALUES(updated_at)`,
+    Prisma.sql`
+      INSERT INTO SubjectAnalytics (id, studentId, subjectId, ${Prisma.raw(PRACTICE_COLS.join(", "))}, updated_at)
+      VALUES ${Prisma.join([...subject].map(([k, s]) => Prisma.sql`(${randomUUID()}, ${studentId}, ${k}, ${sumVals(s)}, ${t})`))}
+      ON DUPLICATE KEY UPDATE ${Prisma.raw(addCols(PRACTICE_COLS))}, updated_at = VALUES(updated_at)`,
+    Prisma.sql`
+      INSERT INTO StudentQuestionAnalytics (id, studentId, questioType, ${Prisma.raw(PRACTICE_COLS.join(", "))}, updated_at)
+      VALUES ${Prisma.join([...qtype].map(([k, s]) => Prisma.sql`(${randomUUID()}, ${studentId}, ${k}, ${sumVals(s)}, ${t})`))}
+      ON DUPLICATE KEY UPDATE ${Prisma.raw(addCols(PRACTICE_COLS))}, updated_at = VALUES(updated_at)`,
+    Prisma.sql`
+      INSERT INTO DailyActivityLog (id, studentId, date, questionsSolved, questionsCorrect, timeSpent)
+      VALUES ${Prisma.join([...day].map(([k, s]) => Prisma.sql`(${randomUUID()}, ${studentId}, ${k}, ${s.n}, ${s.correct}, ${s.time})`))}
+      ON DUPLICATE KEY UPDATE ${Prisma.raw(addCols(["questionsSolved", "questionsCorrect", "timeSpent"]))}`,
+  ];
+  if (exam.size) {
+    out.push(Prisma.sql`
+      INSERT INTO ExamAnalytics (id, studentId, examName, ${Prisma.raw(PRACTICE_COLS.join(", "))}, updated_at)
+      VALUES ${Prisma.join([...exam].map(([k, s]) => Prisma.sql`(${randomUUID()}, ${studentId}, ${k}, ${sumVals(s)}, ${t})`))}
+      ON DUPLICATE KEY UPDATE ${Prisma.raw(addCols(PRACTICE_COLS))}, updated_at = VALUES(updated_at)`);
+  }
+  if (chapter.size) {
+    const stats = ["Attempts", "TimeSpent", "MarksEarned", "MaxPossible", "Correct", "Wrong", "Partial"];
+    const cols = [...stats.map((c) => "practiceJeeMain" + c), ...stats.map((c) => "practiceJeeAdvanced" + c)];
+    const v = (s: Sums) => Prisma.sql`${s.n}, ${s.time}, ${s.marks}, ${s.max}, ${s.correct}, ${s.wrong}, ${s.partial}`;
+    out.push(Prisma.sql`
+      INSERT INTO ChapterAnalytics (id, studentId, chapterId, ${Prisma.raw(cols.join(", "))}, updated_at)
+      VALUES ${Prisma.join([...chapter].map(([k, c]) => Prisma.sql`(${randomUUID()}, ${studentId}, ${k}, ${v(c.main)}, ${v(c.adv)}, ${t})`))}
+      ON DUPLICATE KEY UPDATE ${Prisma.raw(addCols(cols))}, updated_at = VALUES(updated_at)`);
+  }
+  return out;
 }
