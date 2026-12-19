@@ -91,9 +91,11 @@ class TestStatus {
       });
 
       // 3. Fetch Raw Questions
+      // Answers and solutions only once the test is submitted (step 2.3).
       const rawPaperData: any = await question.getRawQuestionsForPaper(
         currentTestStatus.paperId,
-        userId
+        userId,
+        { includeAnswers: currentTestStatus.status === TestState.COMPLETED },
       );
 
       if (!rawPaperData) throw new Error("Paper data not found");

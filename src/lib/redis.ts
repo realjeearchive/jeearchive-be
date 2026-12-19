@@ -97,6 +97,11 @@ class RedisConfig {
     return `PaperData:${paperId}`;
   }
 
+  /** Same paper without correctAnswer/solution, for tests in progress (step 2.3). */
+  getRedisPaperDataNoAnswers(paperId: string) {
+    return `PaperData:${paperId}:student`;
+  }
+
   getRedisPapersList(year: number, examName?: string) {
     return `papers:list:${year}:${examName || 'all'}`;
   }

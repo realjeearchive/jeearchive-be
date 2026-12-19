@@ -414,7 +414,6 @@ class Question {
           questions: {
             include: {
               options: true,
-              solution: true,
               subjects: { select: { name: true } },
               chapters: {
                 select: { name: true, isJeeAdvanced: true, isJeeMain: true },
@@ -448,14 +447,16 @@ class Question {
           q.subject === SubjectName.Mathematics || q.subject === "Mathematics",
       );
 
-      return encryptPayload({
+      // Never answers or solutions here: any logged-in student can call this
+      // route, including during a test (step 2.3).
+      return encryptPayload(stripAnswers({
         ...paperRaw,
         exam: paperRaw.exam?.name,
         questions: undefined,
         Physics: this.groupAndSortBySection(physicsRaw),
         Chemistry: this.groupAndSortBySection(chemistryRaw),
         Mathematics: this.groupAndSortBySection(mathematicsRaw),
-      });
+      }));
     } catch (error) {
       console.error("Error fetching paper questions:", error);
       throw error;
@@ -465,96 +466,137 @@ class Question {
   // =================================================================
   // 9. GET RAW QUESTIONS BY PAPER ID
   // =================================================================
-  async getRawQuestionsForPaper(paperId: string, userId?: string) {
+  /**
+   * The paper's questions grouped by subject and type.
+   *
+   * @param options.includeAnswers  false (default) removes `correctAnswer`
+   *   and `solution` from every question (step 2.3): a test in progress must
+   *   never receive them. Only a COMPLETED test (solutions page) gets them.
+   *   Each variant is cached under its own key.
+   */
+  async getRawQuestionsForPaper(
+    paperId: string,
+    userId?: string,
+    options: { includeAnswers?: boolean } = {},
+  ) {
     try {
       const { redisConfig, questionRedisclient, REDIS_CACHE_EXPIRATION } = await import("../lib/redis");
-      const redisKey = redisConfig.getRedisPaperData(paperId);
-      const cachedPaper = await questionRedisclient.get(redisKey);
-      
+      const includeAnswers = options.includeAnswers === true;
       let basePayload: any;
 
-      if (cachedPaper) {
-        console.log(`[Cache Hit] Paper data for "${paperId}" coming from Redis.`);
-        basePayload = JSON.parse(cachedPaper);
+      if (!includeAnswers) {
+        const studentKey = redisConfig.getRedisPaperDataNoAnswers(paperId);
+        const cachedStudent = await questionRedisclient.get(studentKey);
+        if (cachedStudent) {
+          basePayload = JSON.parse(cachedStudent);
+        } else {
+          const full = await this.loadFullPaper(paperId);
+          if (!full) return null;
+          basePayload = stripAnswers(full);
+          await questionRedisclient.setEx(studentKey, REDIS_CACHE_EXPIRATION, JSON.stringify(basePayload));
+        }
       } else {
-        console.log(`[Cache Miss] Paper data for "${paperId}" coming from Database.`);
-        const paperRaw = await this.db.papers.findUnique({
-          where: { id: paperId },
-          include: {
-            exam: { select: { name: true } },
-            questions: {
-              include: {
-                options: true,
-                solution: true,
-                subjects: { select: { name: true } },
-                chapters: {
-                  select: { name: true, isJeeAdvanced: true, isJeeMain: true },
-                },
-              },
-              orderBy: { id: "asc" },
-            },
-          },
-        });
-
-        if (!paperRaw) return null;
-
-        const processedQuestions = paperRaw.questions.map((q: any) => {
-          return this.formatQuestionRecord(q, true);
-        });
-
-        const physicsRaw = processedQuestions.filter(
-          (q: any) =>
-            q.subject === SubjectName.Physics || q.subject === "Physics",
-        );
-        const chemistryRaw = processedQuestions.filter(
-          (q: any) =>
-            q.subject === SubjectName.Chemistry || q.subject === "Chemistry",
-        );
-        const mathematicsRaw = processedQuestions.filter(
-          (q: any) =>
-            q.subject === SubjectName.Mathematics || q.subject === "Mathematics",
-        );
-
-        basePayload = {
-          paperDetails: {
-            ...paperRaw,
-            questions: undefined,
-          },
-          Physics: this.groupAndSortBySection(physicsRaw),
-          Chemistry: this.groupAndSortBySection(chemistryRaw),
-          Mathematics: this.groupAndSortBySection(mathematicsRaw),
-        };
-
-        await questionRedisclient.setEx(redisKey, REDIS_CACHE_EXPIRATION, JSON.stringify(basePayload));
+        basePayload = await this.loadFullPaper(paperId);
+        if (!basePayload) return null;
       }
 
-      if (userId) {
-        const bookmarkedSet = await this.getBookmarkedQuestionIdsByPaper(userId, paperId);
-
-        const applyBookmarks = (sectionObj: any) => {
-          const mapQuestions = (questions: any[]) => {
-            return questions.map((q: any) => ({
-              ...q,
-              isBookmarked: bookmarkedSet.has(q.id),
-            }));
-          };
-          return {
-            MultiCorrect: mapQuestions(sectionObj.MultiCorrect || []),
-            SingleCorrect: mapQuestions(sectionObj.SingleCorrect || []),
-            Integer: mapQuestions(sectionObj.Integer || []),
-          };
-        };
-
-        basePayload.Physics = applyBookmarks(basePayload.Physics);
-        basePayload.Chemistry = applyBookmarks(basePayload.Chemistry);
-        basePayload.Mathematics = applyBookmarks(basePayload.Mathematics);
-      }
-
-      return basePayload;
+      return await this.withBookmarks(basePayload, paperId, userId);
     } catch (error) {
       console.error("Error fetching raw paper questions:", error);
       throw error;
     }
+  }
+
+  /** Full paper incl. answers and solutions (cached under PaperData:<id>). */
+  private async loadFullPaper(paperId: string): Promise<any | null> {
+    const { redisConfig, questionRedisclient, REDIS_CACHE_EXPIRATION } = await import("../lib/redis");
+    const redisKey = redisConfig.getRedisPaperData(paperId);
+    const cachedPaper = await questionRedisclient.get(redisKey);
+    
+    let basePayload: any;
+
+    if (cachedPaper) {
+      console.log(`[Cache Hit] Paper data for "${paperId}" coming from Redis.`);
+      basePayload = JSON.parse(cachedPaper);
+    } else {
+      console.log(`[Cache Miss] Paper data for "${paperId}" coming from Database.`);
+      const paperRaw = await this.db.papers.findUnique({
+        where: { id: paperId },
+        include: {
+          exam: { select: { name: true } },
+          questions: {
+            include: {
+              options: true,
+              solution: true,
+              subjects: { select: { name: true } },
+              chapters: {
+                select: { name: true, isJeeAdvanced: true, isJeeMain: true },
+              },
+            },
+            orderBy: { id: "asc" },
+          },
+        },
+      });
+
+      if (!paperRaw) return null;
+
+      const processedQuestions = paperRaw.questions.map((q: any) => {
+        return this.formatQuestionRecord(q, true);
+      });
+
+      const physicsRaw = processedQuestions.filter(
+        (q: any) =>
+          q.subject === SubjectName.Physics || q.subject === "Physics",
+      );
+      const chemistryRaw = processedQuestions.filter(
+        (q: any) =>
+          q.subject === SubjectName.Chemistry || q.subject === "Chemistry",
+      );
+      const mathematicsRaw = processedQuestions.filter(
+        (q: any) =>
+          q.subject === SubjectName.Mathematics || q.subject === "Mathematics",
+      );
+
+      basePayload = {
+        paperDetails: {
+          ...paperRaw,
+          questions: undefined,
+        },
+        Physics: this.groupAndSortBySection(physicsRaw),
+        Chemistry: this.groupAndSortBySection(chemistryRaw),
+        Mathematics: this.groupAndSortBySection(mathematicsRaw),
+      };
+
+      await questionRedisclient.setEx(redisKey, REDIS_CACHE_EXPIRATION, JSON.stringify(basePayload));
+    }
+
+    return basePayload;
+  }
+
+  private async withBookmarks(basePayload: any, paperId: string, userId?: string) {
+    if (userId) {
+      const bookmarkedSet = await this.getBookmarkedQuestionIdsByPaper(userId, paperId);
+
+      const applyBookmarks = (sectionObj: any) => {
+        const mapQuestions = (questions: any[]) => {
+          return questions.map((q: any) => ({
+            ...q,
+            isBookmarked: bookmarkedSet.has(q.id),
+          }));
+        };
+        return {
+          MultiCorrect: mapQuestions(sectionObj.MultiCorrect || []),
+          SingleCorrect: mapQuestions(sectionObj.SingleCorrect || []),
+          Integer: mapQuestions(sectionObj.Integer || []),
+        };
+      };
+
+      basePayload.Physics = applyBookmarks(basePayload.Physics);
+      basePayload.Chemistry = applyBookmarks(basePayload.Chemistry);
+      basePayload.Mathematics = applyBookmarks(basePayload.Mathematics);
+    }
+
+    return basePayload;
   }
 
   async gettingQuestionsInformation(paperId: string) {
@@ -806,6 +848,36 @@ class Question {
       throw err;
     }
   }
+}
+
+// Fields that give away the answer. Removed from papers served to a test in
+// progress (step 2.3).
+const ANSWER_FIELDS = ["correctAnswer", "solution"] as const;
+
+/** Copy of a grouped paper payload without answers or solutions. */
+export function stripAnswers(paper: any): any {
+  const strip = (data: any): any => {
+    if (Array.isArray(data)) {
+      return data.map((q: any) => {
+        if (!q || typeof q !== "object") return q;
+        const copy = { ...q };
+        for (const f of ANSWER_FIELDS) delete copy[f];
+        return copy;
+      });
+    }
+    if (data && typeof data === "object") {
+      const out: any = {};
+      for (const key in data) out[key] = strip(data[key]);
+      return out;
+    }
+    return data;
+  };
+  return {
+    ...paper,
+    Physics: strip(paper.Physics),
+    Chemistry: strip(paper.Chemistry),
+    Mathematics: strip(paper.Mathematics),
+  };
 }
 
 export const question = new Question(database);
