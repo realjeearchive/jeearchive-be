@@ -10,11 +10,8 @@ import {
 } from "../types/update.types";
 import { testEvaluationProducer } from "../rabbitmq/producers/testEvalution-producer";
 import { testEvaluation } from "../services/testEvaluationService";
-import { cacheService } from "../lib/caching";
-import {
-  cachingDataTestUpperLayer,
-  insideTestId,
-} from "../types/caching.types";
+import { submittedReportCache } from "../services/submittedReportCache";
+import { metrics } from "../lib/metrics";
 import { autosaveStore } from "../services/autosaveStore";
 import { paper } from "../repositories/paper.db";
 import { encryptPayload } from "../utils/encryption";
@@ -172,29 +169,9 @@ class TestController {
       if (testStatusDetails.length === 0) {
         payload = {};
       } else {
-        let latestStatus = testStatusDetails[0].status;
-
-        // ── Verify against Redis in case it's still processing as COMPLETED ──
-        if (latestStatus === "IN_PROGRESS" || latestStatus === "PAUSED") {
-          try {
-            const upperLayer = await cacheService.getCache(
-              `${userId}:testUpperLayer`,
-            );
-            if (upperLayer && Array.isArray(upperLayer.testId)) {
-              const isCompleted = upperLayer.testId.some(
-                (t: any) => t.id === testStatusDetails[0].id,
-              );
-              if (isCompleted) {
-                latestStatus = "COMPLETED";
-              }
-            }
-          } catch (err) {
-            console.error(
-              "Error fetching redis upper layer in LastTestDetails:",
-              err,
-            );
-          }
-        }
+        // Submit writes COMPLETED to the DB before it returns (step 1.5),
+        // so the DB status is final; no Redis check needed.
+        const latestStatus = testStatusDetails[0].status;
 
         payload = {
           status: latestStatus,
@@ -213,21 +190,28 @@ class TestController {
 
   // ── Submitting the test → evaluate + write analytics cache ───────
   public submitTest = async (req: any, res: any) => {
-    const {
-      testId,
-      paperId,
-      timeLeft,
-      created_at,
-      timeStamp,
-      state,
-      activeSection,
-      activeQuestionId,
-      questionsById,
-    }: detailsFromFrontend = req.body;
+    const { testId, timeLeft, questionsById }: detailsFromFrontend = req.body;
     const userId = req.user;
-    const created_at_string = String(created_at ?? "");
 
     try {
+      if (!testId) {
+        return res.status(400).json(new ApiError("testId is required"));
+      }
+
+      // Ownership + the real paperId (the body's paperId is not trusted).
+      const test = await testStatus.getOwnedTest(testId, userId);
+      if (!test) {
+        return res.status(404).json(new ApiError("Test session not found"));
+      }
+
+      if (test.status === "COMPLETED") {
+        // Double click / retried request: nothing to write again.
+        const report = await submittedReportCache.get(userId, testId);
+        return res
+          .status(200)
+          .json(new ApiResponse("Test already submitted", report ? encryptPayload(report) : undefined));
+      }
+
       const questionStatusArray = Object.values(questionsById || {}).map(
         (q: any) => {
           let formattedAnswer: string[] = [];
@@ -250,13 +234,14 @@ class TestController {
           }
 
           return {
-            isVisited: q.isVisited,
-            markedForReview: q.markedForReview,
+            isVisited: !!q.isVisited,
+            markedForReview: !!q.markedForReview,
             questionId: q.questionId,
             userAnswer: formattedAnswer,
-            timeSpent: q.timeSpentSeconds || 0,
+            // The frontend sends `timeSpent` (see step 1.4).
+            timeSpent: Number(q.timeSpent ?? q.timeSpentSeconds ?? 0) || 0,
             status:
-              q.status === AttemptStatus.answered
+              formattedAnswer.length > 0
                 ? AttemptStatus.answered
                 : AttemptStatus.notAnswered,
           };
@@ -264,15 +249,11 @@ class TestController {
       );
 
       const details: updatingDetails = {
+        ...req.body,
         testId,
         userId,
-        paperId,
-        timeLeft,
-        activeQuestionId,
-        activeSection,
-        created_at,
-        timeStamp,
-        state,
+        paperId: test.paperId,
+        state: "COMPLETED",
         questionStatus: questionStatusArray,
       };
 
@@ -284,52 +265,44 @@ class TestController {
           .json(new ApiError("Evaluation failed. Cannot submit test."));
       }
 
-      let gettingUserUpperLayer: cachingDataTestUpperLayer =
-        await cacheService.getCache(`${userId}:testUpperLayer`);
-
-      if (
-        !gettingUserUpperLayer ||
-        !Array.isArray(gettingUserUpperLayer.testId)
-      ) {
-        gettingUserUpperLayer = { testId: [] };
+      // ── 1. Durable: answers + COMPLETED in one DB transaction ──
+      const outcome = await testStatus.completeTest(
+        testId,
+        userId,
+        typeof timeLeft === "number" ? timeLeft : null,
+        (testEvaluate as any).finalVerdict ?? [],
+      );
+      if (outcome === "alreadyCompleted") {
+        // A concurrent submit won the race; its answers are saved.
+        return res.status(200).json(new ApiResponse("Test already submitted", encryptPayload(testEvaluate)));
       }
 
-      const dataToInsert: insideTestId = {
-        id: testId,
-        created_at: created_at_string,
-      };
-      gettingUserUpperLayer.testId.push(dataToInsert);
-
-      // ── Persist analytics + clean up in-progress cache ────────
+      // ── 2. Best effort from here: the test is already saved ─────
+      // Report for the report page until the worker has built analytics.
       await Promise.all([
-        cacheService.setCache(
-          `${userId}:testUpperLayer`,
-          gettingUserUpperLayer,
-        ),
-        cacheService.setCache(
-          `${userId}:${testId}:${created_at_string}`,
-          testEvaluate,
-        ),
-        // Close the autosave copy: drops the answers (this submit has all of
-        // them) and makes later autosaves no-ops. Never fails the submit.
+        submittedReportCache
+          .set(userId, testId, testEvaluate)
+          .catch((err) => console.error("submittedReportCache.set failed:", err?.message ?? err)),
+        // Close the autosave copy so late autosaves become no-ops.
         autosaveStore
           .markSubmitted(userId, testId)
           .catch((err) => console.error("autosaveStore.markSubmitted failed:", err?.message ?? err)),
       ]);
 
-      console.log("CONTROLLER created_at_string:", created_at_string);
-
-      await testEvaluationProducer.evaluateTheData({
-        testId,
-        studentId: userId,
-        created_at: created_at_string,
-        report: testEvaluate,
-      });
+      // ── 3. Analytics in the worker. If this publish fails, the
+      // watchdog re-queues COMPLETED tests that are still unanalyzed.
+      try {
+        await testEvaluationProducer.evaluateTheData({ testId, studentId: userId });
+      } catch (err: any) {
+        metrics.inc("submit.publishFailed");
+        console.error("Analytics publish failed after submit (watchdog will retry):", err?.message ?? err);
+      }
 
       return res
         .status(200)
         .json(new ApiResponse("Test submitted successfully", encryptPayload(testEvaluate)));
     } catch (err: any) {
+      console.error("submitTest failed:", err);
       return res
         .status(500)
         .json(new ApiError("Error in submitting the test", err));
@@ -377,34 +350,10 @@ class TestController {
         paperIds,
       );
 
-      // ── Check Redis Analytics UpperLayer for recent test submissions ──
-      let upperLayer: any = null;
-      try {
-        upperLayer = await cacheService.getCache(`${userId}:testUpperLayer`);
-      } catch (err) {
-        console.error("Error fetching redis upper layer:", err);
-      }
-
-      const completedTestIds = new Set(
-        upperLayer && Array.isArray(upperLayer.testId)
-          ? upperLayer.testId.map((t: any) => t.id)
-          : [],
-      );
-
       // ── Step 3: Group sessions by paperId ────────────────────────
       // A student may have multiple attempts on the same paper
       const sessionsByPaper: Record<string, any[]> = {};
       for (const session of allTestSessions) {
-        // Override status if completed in Redis
-        let currentStatus = session.status;
-        if (
-          (currentStatus === "IN_PROGRESS" || currentStatus === "PAUSED") &&
-          completedTestIds.has(session.id)
-        ) {
-          currentStatus = "COMPLETED";
-        }
-        session.status = currentStatus;
-
         if (!sessionsByPaper[session.paperId]) {
           sessionsByPaper[session.paperId] = [];
         }

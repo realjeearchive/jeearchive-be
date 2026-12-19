@@ -1,9 +1,11 @@
 import {
   AttemptStatus,
+  Prisma,
   PrismaClient,
   questionType,
   TestState,
 } from "@prisma/client";
+import { randomUUID } from "crypto";
 import { database } from "../lib/database";
 import { updatingDetails } from "../types/testStatus.types";
 import { encryptPayload } from "../utils/encryption";
@@ -428,6 +430,89 @@ class TestStatus {
   // =================================================================
   // 4. FINAL SUBMIT TEST
   // =================================================================
+  /** The test if it belongs to this student, else null. One indexed read. */
+  async getOwnedTest(testId: string, studentId: string) {
+    const test = await this.db.testStatus.findUnique({
+      where: { id: testId },
+      select: { id: true, studentId: true, paperId: true, status: true },
+    });
+    return test && test.studentId === studentId ? test : null;
+  }
+
+  /**
+   * COMPLETED tests whose analytics were never built (e.g. the publish after
+   * submit failed). Bounded window so it only scans recent rows of the
+   * (status, updated_at) index.
+   */
+  async findUnanalyzedCompleted(olderThanMs: number, windowMs: number, limit: number) {
+    const now = Date.now();
+    return this.db.testStatus.findMany({
+      where: {
+        status: TestState.COMPLETED,
+        isAnalyzed: false,
+        updated_at: { lt: new Date(now - olderThanMs), gt: new Date(now - windowMs) },
+      },
+      select: { id: true, studentId: true },
+      take: limit,
+    });
+  }
+
+  /**
+   * Step 1.5: the submit request itself makes the test durable. In one
+   * transaction: mark COMPLETED (only if it isn't already) and upsert every
+   * question's final verdict in ONE multi-row statement. Analytics are built
+   * later by the worker.
+   */
+  async completeTest(
+    testId: string,
+    studentId: string,
+    timeLeft: number | null,
+    finalVerdict: any[],
+  ): Promise<"completed" | "alreadyCompleted"> {
+    return this.db.$transaction(
+      async (tx) => {
+        const data: any = { status: TestState.COMPLETED, updated_at: new Date() };
+        if (typeof timeLeft === "number" && Number.isFinite(timeLeft) && timeLeft >= 0) {
+          data.timeLeft = Math.floor(timeLeft);
+        }
+        const updated = await tx.testStatus.updateMany({
+          where: { id: testId, studentId, status: { not: TestState.COMPLETED } },
+          data,
+        });
+        if (updated.count === 0) return "alreadyCompleted" as const;
+
+        if (finalVerdict.length > 0) {
+          const now = toSqlDateTime(new Date());
+          const rows = finalVerdict.map((q) => {
+            const userAnswer = Array.isArray(q.userAnswer) ? q.userAnswer.map(String) : [];
+            const status = q.isVisited
+              ? userAnswer.length > 0 ? AttemptStatus.answered : AttemptStatus.visited
+              : AttemptStatus.notAnswered;
+            return Prisma.sql`(${randomUUID()}, ${q.questionId}, ${testId}, ${studentId},
+              ${q.verdict === "correct" ? 1 : 0}, ${status}, ${Number(q.marks) || 0},
+              ${Math.max(0, Math.floor(Number(q.timeSpent) || 0))}, ${JSON.stringify(userAnswer)},
+              ${q.isVisited ? 1 : 0}, ${q.markedForReview ? 1 : 0}, 1, ${now})`;
+          });
+          // VALUES(col) works on TiDB, MySQL 8 and MariaDB.
+          await tx.$executeRaw`
+            INSERT INTO testQuestionAttemptStatus
+              (id, questionId, testStatusId, studentId, isCorrect, status, marksObtained,
+               timeSpent, userAnswer, isVisited, markedForReview, isAnalyzed, updated_at)
+            VALUES ${Prisma.join(rows)}
+            ON DUPLICATE KEY UPDATE
+              isCorrect = VALUES(isCorrect), status = VALUES(status),
+              marksObtained = VALUES(marksObtained), timeSpent = VALUES(timeSpent),
+              userAnswer = VALUES(userAnswer), isVisited = VALUES(isVisited),
+              markedForReview = VALUES(markedForReview), isAnalyzed = VALUES(isAnalyzed),
+              updated_at = VALUES(updated_at)`;
+        }
+        return "completed" as const;
+      },
+      { maxWait: 10000, timeout: 20000 },
+    );
+  }
+
+  /** Before step 1.5 the worker did this. Kept for messages queued before the deploy. */
   async finalSubmitTest(
     testId: string,
     studentId: string,
@@ -591,6 +676,11 @@ class TestStatus {
       throw err;
     }
   }
+}
+
+// "YYYY-MM-DD HH:MM:SS.mmm" in UTC, how Prisma stores DateTime columns.
+function toSqlDateTime(d: Date): string {
+  return d.toISOString().replace("T", " ").replace("Z", "");
 }
 
 export const testStatus = new TestStatus(database);

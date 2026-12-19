@@ -1,4 +1,4 @@
-import { cacheService } from "../lib/caching";
+import { submittedReportCache } from "../services/submittedReportCache";
 import { analytics } from "../repositories/analytics.db";
 import { reportService } from "../services/reportService";
 import ApiError from "../utils/ApiError";
@@ -12,27 +12,24 @@ class AnalyticsController {
 
     public testAnalytics = async (req: any, res: any) => {
         try {
-            const { testId, created_at } = req.query;  
-            const studentId = req.user;                  
+            // created_at is still accepted (the frontend sends it) but no longer needed.
+            const { testId } = req.query;
+            const studentId = req.user;
 
-            if (!testId || !created_at) {
+            if (!testId) {
                 return res.status(400).json(
-                    new ApiError("testId and created_at are required")
+                    new ApiError("testId is required")
                 );
             }
 
-          
-            const testData = await cacheService.getCache(
-                `${studentId}:${testId}:${created_at}`
-            );
-
-            if (testData) {
+            // Report made at submit, until the worker has built analytics (step 1.5).
+            const pending = await submittedReportCache.get(studentId, String(testId));
+            if (pending) {
                 return res.status(200).json(
-                    new ApiResponse("Test data from cache", testData)
+                    new ApiResponse("Test data from cache", encryptPayload(pending))
                 );
             }
 
-           
             const data = await analytics.getFullTestSummaryReport(testId, studentId);
 
             if (!data) {

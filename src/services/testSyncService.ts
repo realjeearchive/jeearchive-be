@@ -1,7 +1,7 @@
 import { PrismaClient, ExamName } from "@prisma/client";
 import { database } from "../lib/database";
 import { analytics } from "../repositories/analytics.db";
-import { cacheService } from "../lib/caching";
+import { submittedReportCache } from "./submittedReportCache";
 import {
   SummaryReport,
   SubjectStats,
@@ -19,7 +19,7 @@ import {
 //   3. Calls analytics.persistTestAnalytics → writes TestAttemptSummary,
 //      SubjectTestResult[], QuestionTypeTestResult[], ChapterAnalytics,
 //      SubjectAnalytics, ExamAnalytics, StudentOverallAnalytics
-//   4. Cleans up Redis — DB is now the only source of truth
+//   4. Drops the 1-hour report copy made at submit (step 1.5)
 //
 // Schema facts used here:
 //   - questions.positiveMarks / negativeMarks exist directly on questions model
@@ -77,9 +77,7 @@ class TestSyncService {
         console.log(
           `[TestSync] Test ${testStatusId} already analyzed, skipping`,
         );
-        // A retry after the analytics transaction committed but the Redis
-        // cleanup failed: finish the cleanup.
-        await this.cleanupRedis(studentId, testStatusId);
+        await submittedReportCache.delete(studentId, testStatusId);
         return;
       }
 
@@ -93,9 +91,8 @@ class TestSyncService {
         `[TestSync] DB analytics persisted for test ${testStatusId}`,
       );
 
-      // Remove from Redis — DB is now source of truth
-      await this.cleanupRedis(studentId, testStatusId);
-      console.log(`[TestSync] Redis cleaned up for test ${testStatusId}`);
+      // The report page reads the DB from now on.
+      await submittedReportCache.delete(studentId, testStatusId);
     } catch (err: any) {
       console.error(`[TestSync] Sync failed for test ${testStatusId}:`, err);
       throw err;
@@ -371,38 +368,6 @@ class TestSyncService {
       questionTypes,
       chapterWise,
     };
-  }
-
-  // ===========================================================================
-  // PRIVATE — remove test from Redis after DB has the data
-  // ===========================================================================
-  private async cleanupRedis(
-    studentId: string,
-    testStatusId: string,
-  ): Promise<void> {
-    try {
-      const upperLayerKey = `${studentId}:testUpperLayer`;
-      const upperLayer: any = await cacheService.getCache(upperLayerKey);
-      if (!upperLayer?.testId?.length) return;
-
-      const entry = upperLayer.testId.find((e: any) => e.id === testStatusId);
-      if (!entry) return;
-
-      await cacheService.deleteCache(
-        `${studentId}:${testStatusId}:${entry.created_at}`,
-      );
-
-      upperLayer.testId = upperLayer.testId.filter(
-        (e: any) => e.id !== testStatusId,
-      );
-      await cacheService.setCache(upperLayerKey, upperLayer);
-    } catch (err) {
-      // Non-critical — DB already has the data
-      console.error(
-        `[TestSync] Redis cleanup failed for ${testStatusId}:`,
-        err,
-      );
-    }
   }
 
   // ===========================================================================

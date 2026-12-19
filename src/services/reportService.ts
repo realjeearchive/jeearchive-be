@@ -139,26 +139,9 @@ class TestMetricsExtractor {
 // ══════════════════════════════════════════
 class TestResultService {
   async fetchAll(studentId: string) {
-    const [reddisTestData, testWiseData] = await Promise.all([
-      dashboardCacheService.reddisTestData(studentId),
-      analytics.testWiseData(studentId),
-    ]);
-
-    const reddisArray = (reddisTestData.testData ?? []).map((item: any) => ({
-      id: item.testId,
-      paperId: item.testData?.paperId ?? null,
-      exam: item.testData?.exam,
-      created_at: new Date(item.created_at),
-      source: "reddis" as const,
-      math: item.testData?.math ?? null,
-      physics: item.testData?.physics ?? null,
-      chemistry: item.testData?.chemistry ?? null,
-      overall: item.testData?.overall ?? null,
-      questionWise: item.testData?.questionTypes ?? {},
-      // DELIBERATELY REMOVED chapterWise TO PREVENT PAYLOAD BLOAT
-      timeLeft: item.testData?.timeLeft,
-      totalDuration: item.testData?.totalDuration,
-    }));
+    // Submit writes the test to the DB and the worker builds its analytics
+    // within seconds (step 1.5); the Redis copies of unanalyzed tests are gone.
+    const testWiseData = await analytics.testWiseData(studentId);
 
     const testWiseArray = testWiseData.map((item: any) => ({
       id: item.testStatusId,
@@ -176,10 +159,7 @@ class TestResultService {
       totalDuration: item.paperMeta?.totalDuration || item.paperMeta?.duration,
     }));
 
-    const dbIds = new Set(testWiseArray.map((t) => t.id));
-    const filteredReddis = reddisArray.filter((t) => !dbIds.has(t.id));
-
-    return [...filteredReddis, ...testWiseArray].sort(
+    return testWiseArray.sort(
       (a, b) => b.created_at.getTime() - a.created_at.getTime()
     );
   }
@@ -556,9 +536,8 @@ class PracticeAnalyticsBuilder {
 // ══════════════════════════════════════════
 class ChapterAnalyticsBuilder {
   async chapterReport(studentId: string) {
-    const [dbChapters, reddisData, activePracticeAttempts] = await Promise.all([
+    const [dbChapters, activePracticeAttempts] = await Promise.all([
       analytics.chapterWiseAnalytics(studentId),
-      dashboardCacheService.reddisTestData(studentId),
       chapterWiseCacheService.getAllActiveAttempts(studentId),
     ]);
     const chapterMap: Record<string, any> = {};
@@ -574,38 +553,6 @@ class ChapterAnalyticsBuilder {
         practice: { overall: ExamSplitter.finalizeStats(ExamSplitter.combineStats(pMain, pAdv)), jeeMain: pMain, jeeAdvanced: pAdv },
         test: { overall: ExamSplitter.finalizeStats(ExamSplitter.combineStats(tMain, tAdv)), jeeMain: tMain, jeeAdvanced: tAdv }
       };
-    }
-
-    for (const test of reddisData.testData ?? []) {
-      for (const rCh of test.testData?.chapterWise ?? []) {
-        const examName = test.testData.exam;
-        const isJeeMain = examName === "JEE_MAIN";
-        const isJeeAdv = examName === "JEE_ADVANCED";
-
-        if (!chapterMap[rCh.chapterId]) {
-          chapterMap[rCh.chapterId] = {
-            chapterId: rCh.chapterId,
-            practice: { overall: this.buildSubReport(0,0,0,0,0,0,0), jeeMain: this.buildSubReport(0,0,0,0,0,0,0), jeeAdvanced: this.buildSubReport(0,0,0,0,0,0,0) },
-            test: { overall: this.buildSubReport(0,0,0,0,0,0,0), jeeMain: this.buildSubReport(0,0,0,0,0,0,0), jeeAdvanced: this.buildSubReport(0,0,0,0,0,0,0) }
-          };
-        }
-
-        const section = isJeeMain ? chapterMap[rCh.chapterId].test.jeeMain : isJeeAdv ? chapterMap[rCh.chapterId].test.jeeAdvanced : null;
-
-        if (section) {
-          section.attempts += rCh.attempt ?? 0;
-          section.timeSpent += rCh.timeTaken ?? 0;
-          section.marksEarned += rCh.marks ?? 0;
-          section.maxPossible += rCh.positiveMarks ?? 0;
-          section.correct += rCh.correct ?? 0;
-          section.wrong += rCh.wrong ?? 0;
-          section.partial += rCh.partial ?? 0;
-          section.accuracy = MathUtil.calcAccuracy(section.correct, section.wrong);
-          section.percentage = MathUtil.calcPercentage(section.marksEarned, section.maxPossible);
-          
-          chapterMap[rCh.chapterId].test.overall = ExamSplitter.finalizeStats(ExamSplitter.combineStats(chapterMap[rCh.chapterId].test.jeeMain, chapterMap[rCh.chapterId].test.jeeAdvanced));
-        }
-      }
     }
 
     for (const attempts of Object.values(activePracticeAttempts)) {

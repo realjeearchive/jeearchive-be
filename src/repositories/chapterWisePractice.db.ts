@@ -116,7 +116,6 @@ class ChapterWisePractice {
     studentId: string,
   ) {
     const { chapterWiseCacheService } = await import("../services/chapterWiseCacheService");
-    const { cacheService } = await import("../lib/caching");
 
     // ── 1. Fetch Redis pending attempts (NOW AN ARRAY) ─────────────────────────
     const activeRedisAttempts = await chapterWiseCacheService.getAttemptData(
@@ -174,57 +173,9 @@ class ChapterWisePractice {
       isPending: false
     }));
 
-    // ── 5. Check Redis for pending test attempts ───────────────────────────────
-    const pendingTestAttempts: any[] = [];
-    try {
-      const upperLayer = await cacheService.getCache(`${studentId}:testUpperLayer`);
-
-      if (upperLayer && Array.isArray(upperLayer.testId)) {
-        const dbTestStatusIds = new Set(dbTestAttempts.map((a) => a.testStatusId));
-
-        for (const entry of upperLayer.testId) {
-          if (dbTestStatusIds.has(entry.id)) continue;
-
-          const evalReport = await cacheService.getCache(
-            `${studentId}:${entry.id}:${entry.created_at}`,
-          );
-          if (!evalReport?.finalVerdict) continue;
-
-          const match = evalReport.finalVerdict.find(
-            (q: any) => q.questionId === questionId,
-          );
-          if (!match) continue;
-
-          pendingTestAttempts.push({
-            id: `pending-test-${entry.id}-${questionId}`,
-            questionId,
-            testStatusId: entry.id,
-            studentId,
-            isCorrect: match.verdict === "correct",
-            status: match.userAnswer?.length > 0 ? "answered" : "notAnswered",
-            marksObtained: match.marks ?? 0,
-            timeSpent: match.timeSpent ?? 0,
-            userAnswer: match.userAnswer ?? [],
-            isVisited: match.isVisited ?? false,
-            markedForReview: match.markedForReview ?? false,
-            isAnalyzed: false,
-            updated_at: new Date(),
-            isPending: true, 
-            testStatus: {
-              id: entry.id,
-              studentId,
-              status: "COMPLETED",
-              created_at: entry.created_at,
-              papers: null, 
-            },
-          });
-        }
-      }
-    } catch (err) {
-      console.warn("[getQuestionAttemptsHistory] Redis test check failed:", err);
-    }
-
-    const mergedTestAttempts = [...pendingTestAttempts, ...dbTestAttempts];
+    // Submit writes the attempts to the DB before it returns (step 1.5), so
+    // there are no "pending" test attempts in Redis to merge any more.
+    const mergedTestAttempts = dbTestAttempts;
 
     return {
       chapterAttempts: mergedChapterAttempts,

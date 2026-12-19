@@ -9,19 +9,20 @@ export class UpdateFinalEvaluationConsumer {
     await startConsumer<any>(this.connection, {
       name: "TestEvaluationConsumer",
       queue: "testEvalution_queue",
-      // Both steps are safe to repeat: finalSubmitTest writes the same final
-      // answers again, and syncAfterSubmission skips tests already analyzed
-      // (its analytics write and the isAnalyzed flag are one transaction).
+      // Since step 1.5 the submit request saves the answers and COMPLETED
+      // itself; this worker only builds the analytics. syncAfterSubmission
+      // skips tests already analyzed, so repeats are safe.
       handler: async (data) => {
         console.log(`Processing Test Evaluation for student: ${data.studentId}`);
 
-        // Step 1: Save all question verdicts to DB, mark test COMPLETED
-        await testStatus.finalSubmitTest(data.testId, data.studentId, data.created_at, data.report);
+        // Messages queued before step 1.5 carry the report and expect the
+        // worker to save the answers. finalSubmitTest repeats safely.
+        if (data.report) {
+          await testStatus.finalSubmitTest(data.testId, data.studentId, data.created_at, data.report);
+        }
 
-        // Step 2: Build SummaryReport from saved DB data → persist analytics → clean up Redis
         await testSyncService.syncAfterSubmission(data.testId, data.studentId);
-
-        console.log(`Test ${data.testId} fully evaluated and synced`);
+        console.log(`Test ${data.testId} analytics built`);
       },
     });
   }

@@ -1,6 +1,5 @@
 import { analytics } from "../../repositories/analytics.db";
-import { cacheService } from "../../lib/caching";
-import { cachingDataTestUpperLayer } from "../../types/caching.types";
+import { submittedReportCache } from "../../services/submittedReportCache";
 import { MqClient, startConsumer } from "../consumerRunner";
 
 // Note: nothing publishes to this queue today (plan step 3.5).
@@ -18,15 +17,7 @@ export class StudentTestAnanlyticsConsumer {
           analytics.persistTestAnalytics(data.testId, data.studentId, data.report),
         );
 
-        await cacheService.deleteCache(`${data.studentId}:${data.testId}:${data.created_at}`);
-
-        const upperLayer: cachingDataTestUpperLayer = await cacheService.getCache(
-          `${data.studentId}:testUpperLayer`,
-        );
-        if (upperLayer?.testId?.length) {
-          upperLayer.testId = upperLayer.testId.filter((entry: any) => entry.id !== data.testId);
-          await cacheService.setCache(`${data.studentId}:testUpperLayer`, upperLayer);
-        }
+        await submittedReportCache.delete(data.studentId, data.testId);
         console.log("Student test analytics processed");
       },
     });
