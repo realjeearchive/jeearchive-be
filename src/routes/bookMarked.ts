@@ -2,10 +2,11 @@ import { Router } from "express";
 import { authMiddleware } from "../middlewares/auth";
 import { bookMarkedController } from "../controllers/bookMarkedController";
 import { TokenBucket } from "../middlewares/RateLimiters/tokenBucket";
+import { RATE_LIMITS } from "../config/rateLimits";
 
-const getBookMarkedLimiter = new TokenBucket('getBookMarked' , 1 , 0.25) ; 
-const addBookMarkedLimiter = new TokenBucket('addBookMakrked' , 1 , 1) ; 
-const checkBookMarkedLimiter = new TokenBucket('checkBookMarked' , 1 , 1) ; 
+const getBookMarkedLimiter = new TokenBucket('getBookMarked', RATE_LIMITS.bookmarkGet) ; 
+const addBookMarkedLimiter = new TokenBucket('addBookMarked', RATE_LIMITS.bookmarkAdd) ; 
+const checkBookMarkedLimiter = new TokenBucket('checkBookMarked', RATE_LIMITS.bookmarkCheck) ; 
 const router = Router() ; 
 
 router.get('/get' , authMiddleware , getBookMarkedLimiter.limit ,  bookMarkedController.get) ; 

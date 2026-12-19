@@ -16,9 +16,17 @@ const otpGenLimiter : RateLimiter = new SlidingWindowLog(maxAttempts, windowSize
 
 const signUpLimiter : RateLimiter = new SlidingWindowLog(maxAttempts, windowSize, "sigUp");
 
-const otpVerifyLimiter : RateLimiter = new SlidingWindowLog(maxAttempts, windowSize, "otp_verify");
+// Fail closed: OTPs are stored in Redis, so without Redis verification can't
+// succeed anyway, and an outage must not allow unlimited guesses.
+const otpVerifyLimiter : RateLimiter = new SlidingWindowLog(maxAttempts, windowSize, "otp_verify", { onRedisError: "closed" });
 
+// Per email. Fails open so password login keeps working if Redis is down.
 const loginLimiter : RateLimiter = new SlidingWindowLog(5, 60, "login");
+
+// Google sends only a credential token (no email), so this is per client IP.
+// Many students share one mobile-carrier IP (CGNAT), so keep it generous:
+// it only needs to stop scripted floods.
+const googleLoginLimiter : RateLimiter = new SlidingWindowLog(30, 60, "google_login", { byIpOnly: true });
 
 router.post("/signup", signUpLimiter.limit, authController.createUser);
 
@@ -50,7 +58,7 @@ router.post(
   authController.verifyForgotPasswordOtp,
 );
 
-router.post("/google", loginLimiter.limit, authController.googleLogin);
+router.post("/google", googleLoginLimiter.limit, authController.googleLogin);
 
 router.post(
   "/logout" ,

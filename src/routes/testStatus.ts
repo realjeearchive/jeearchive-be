@@ -2,15 +2,15 @@ import { Router } from "express";
 import { authMiddleware } from "../middlewares/auth";
 import { testController } from "../controllers/testController";
 import { TokenBucket } from "../middlewares/RateLimiters/tokenBucket";
+import { RATE_LIMITS } from "../config/rateLimits";
 
 const router = Router();
-// Burst of 3: the test player, solutions page and a retry can each need it back-to-back.
-const getPaperLimiter = new TokenBucket('getPaperLimiter' , 3, 0.5) ; 
-const createPaperLimiter = new TokenBucket('createPaperLimiter' , 1 , 0.5) ; 
-const updatePaperLimiter = new TokenBucket('updatePaperLimiter' , 1 , 1) ; 
-const lastTestDetailsPaperLimiter = new TokenBucket('lastTestDetailsPaperLimiter' , 1 , 0.5) ;
-const paperAttemptsDetailsPaperLimiter = new TokenBucket('paperAttemptsDetailsPaperLimiter' , 1 , 0.5); 
-const submitTestPaperLimiter = new TokenBucket('submitTestPaperLimiter' , 2 , 1) ; 
+const getPaperLimiter = new TokenBucket('getPaperLimiter', RATE_LIMITS.testGetPaper) ; 
+const createPaperLimiter = new TokenBucket('createPaperLimiter', RATE_LIMITS.testCreate) ; 
+const updatePaperLimiter = new TokenBucket('updatePaperLimiter', RATE_LIMITS.testUpdate) ; 
+const lastTestDetailsPaperLimiter = new TokenBucket('lastTestDetailsPaperLimiter', RATE_LIMITS.testLastDetails) ;
+const paperAttemptsDetailsPaperLimiter = new TokenBucket('paperAttemptsDetailsPaperLimiter', RATE_LIMITS.testPaperAttempts); 
+const submitTestPaperLimiter = new TokenBucket('submitTestPaperLimiter', RATE_LIMITS.testSubmit) ; 
  0
 router.get('/getPaper', authMiddleware, getPaperLimiter.limit ,  testController.gettingQuestionAndDetails);
 

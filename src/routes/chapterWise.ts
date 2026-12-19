@@ -2,10 +2,11 @@ import { Router } from "express";
 import { authMiddleware } from "../middlewares/auth";
 import { chapterWiseController } from "../controllers/chapterWiseController";
 import { TokenBucket } from "../middlewares/RateLimiters/tokenBucket";
+import { RATE_LIMITS } from "../config/rateLimits";
 
-const getChapterWiseQuestionLimiter = new TokenBucket('getChapterWise' , 2 , 0.25) ; 
-const getAttemptsChapterWiseQuestionLimiter = new TokenBucket('getChapterWiseAttempts' , 2 , 0.25) ;  
-const submitChapterWiseQuestionLimiter = new TokenBucket('submitChapterWiseAttempts' , 2 , 1) ; 
+const getChapterWiseQuestionLimiter = new TokenBucket('getChapterWise', RATE_LIMITS.chapterInfo) ; 
+const getAttemptsChapterWiseQuestionLimiter = new TokenBucket('getChapterWiseAttempts', RATE_LIMITS.chapterAttempts) ;  
+const submitChapterWiseQuestionLimiter = new TokenBucket('submitChapterWiseAttempts', RATE_LIMITS.chapterSubmit) ; 
 const router = Router() ; 
 
 

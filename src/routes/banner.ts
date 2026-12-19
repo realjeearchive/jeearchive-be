@@ -3,10 +3,11 @@ import { authMiddleware } from "../middlewares/auth";
 import { developerRoleMiddleware } from "../middlewares/developerRole";
 import { bannerController } from "../controllers/bannerController";
 import { TokenBucket } from "../middlewares/RateLimiters/tokenBucket";
+import { RATE_LIMITS } from "../config/rateLimits";
 
 const router = Router() ; 
 
-const bannerLimiter = new TokenBucket('bannerLimiter' , 2 , 0.25);
+const bannerLimiter = new TokenBucket('bannerLimiter', RATE_LIMITS.banner);
 
 router.get('/get' , authMiddleware ,bannerLimiter.limit ,  bannerController.getCurrentStatus) ; 
 router.post('/createOrupdate' , authMiddleware , developerRoleMiddleware , bannerController.createAndUpdate) ; 
