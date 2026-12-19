@@ -8,6 +8,7 @@ import { database } from "../lib/database";
 import { updatingDetails } from "../types/testStatus.types";
 import { encryptPayload } from "../utils/encryption";
 import { question } from "./question.db";
+import type { AutosaveSnapshot } from "../services/autosaveStore";
 
 class TestStatus {
   private db: PrismaClient;
@@ -58,7 +59,16 @@ class TestStatus {
   // =================================================================
   // API 2: DATA FETCHING (Updated for Subject -> Section Structure)
   // =================================================================
-  async getSessionData(testStatusId: string, userId: string) {
+  /**
+   * @param autosaved  the Redis autosave copy (step 1.4). Its answers and
+   *   position override the DB's, which may lag behind the worker. Ignored
+   *   once the test is COMPLETED.
+   */
+  async getSessionData(
+    testStatusId: string,
+    userId: string,
+    autosaved: AutosaveSnapshot | null = null,
+  ) {
     try {
       // 1. Fetch Test Session
       const currentTestStatus = await this.db.testStatus.findUnique({
@@ -89,6 +99,22 @@ class TestStatus {
       // 4. Create Map for O(1) Access
       const attemptMap = new Map();
       userAttempts.forEach((att) => attemptMap.set(att.questionId, att));
+
+      const overlay =
+        autosaved && !autosaved.submitted && currentTestStatus.status !== TestState.COMPLETED
+          ? autosaved
+          : null;
+      if (overlay) {
+        for (const [questionId, q] of overlay.questions) {
+          attemptMap.set(questionId, {
+            userAnswer: q.userAnswer,
+            isVisited: q.isVisited,
+            markedForReview: q.markedForReview,
+            timeSpent: q.timeSpent,
+            status: q.status,
+          });
+        }
+      }
 
       // 5. Helper: Recursively traverse object to find arrays of questions
       const mergeAttemptsRecursive = (data: any): any => {
@@ -140,9 +166,9 @@ class TestStatus {
       const finalPayload = {
         session: {
           testId:           currentTestStatus.id,
-          timeLeft:         currentTestStatus.timeLeft,
-          activeSection:    currentTestStatus.activeSection,
-          activeQuestionId: currentTestStatus.activeQuestionId,
+          timeLeft:         overlay ? overlay.meta.timeLeft : currentTestStatus.timeLeft,
+          activeSection:    (overlay && overlay.meta.activeSection) || currentTestStatus.activeSection,
+          activeQuestionId: (overlay && overlay.meta.activeQuestionId) || currentTestStatus.activeQuestionId,
           status:           currentTestStatus.status,
           startTime:        currentTestStatus.created_at,
         },
@@ -221,6 +247,13 @@ class TestStatus {
       }
 
       const studentId = existingTest.studentId;
+
+      // The testId comes from the request body: never write into another
+      // student's test.
+      if (updateDetails.userId && updateDetails.userId !== studentId) {
+        console.warn(`Skipped autosave: test ${updateDetails.testId} does not belong to ${updateDetails.userId}.`);
+        return null;
+      }
 
       // Autosaves and the final submit travel on separate queues, so an
       // autosave sent just before submitting can be processed *after*

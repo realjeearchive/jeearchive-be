@@ -15,7 +15,7 @@ import {
   cachingDataTestUpperLayer,
   insideTestId,
 } from "../types/caching.types";
-import { dashboardCacheService } from "../services/dashboardCacheService";
+import { autosaveStore } from "../services/autosaveStore";
 import { paper } from "../repositories/paper.db";
 import { encryptPayload } from "../utils/encryption";
 class TestController {
@@ -40,168 +40,39 @@ class TestController {
     }
   };
 
-  // ── Getting questions + merging Redis cache on top ───────────────
+  // ── Getting questions + merging the Redis autosave copy on top ──
   public gettingQuestionAndDetails = async (req: any, res: any) => {
-    const { testStatusId, created_at } = req.query;
+    const { testStatusId } = req.query;
     const userId = req.user;
-    const createdAtStr = String(created_at ?? "");
 
     try {
       if (!testStatusId) {
         return res.status(400).json(new ApiError("testStatusId is required"));
       }
 
+      // Latest autosaves live in Redis first (the worker writes them to the
+      // DB shortly after), so overlay them: a reload or a second device must
+      // show every saved answer, not only what the worker has written so far.
+      let autosaved = null;
+      try {
+        autosaved = await autosaveStore.read(userId, String(testStatusId));
+      } catch (err: any) {
+        console.error("Autosave copy unavailable, serving DB data:", err?.message ?? err);
+      }
+
       const dbSessionData = await testStatus.getSessionData(
         testStatusId,
         userId,
+        autosaved,
       );
 
       if (!dbSessionData) {
         return res.status(404).json(new ApiError("Test session not found"));
       }
 
-      // ── Was this test already submitted? ─────────────────────
-      // submitTest records the test in `${userId}:testUpperLayer` straight
-      // away, but the DB only flips to COMPLETED once the evaluation queue
-      // catches up. Without this, opening solutions/analytics right after
-      // submitting showed "Submit this test to view solutions".
-      let submittedEntry: { id: string; created_at: string } | null = null;
-      if (dbSessionData.session.status !== "COMPLETED") {
-        try {
-          const upperLayer = await cacheService.getCache(`${userId}:testUpperLayer`);
-          if (upperLayer && Array.isArray(upperLayer.testId)) {
-            submittedEntry =
-              upperLayer.testId.find((t: any) => t.id === testStatusId) ?? null;
-          }
-        } catch (err) {
-          console.error("Error reading testUpperLayer in getPaper:", err);
-        }
-      }
-      const isCompleted =
-        dbSessionData.session.status === "COMPLETED" || submittedEntry !== null;
-
-      // Subjects are grouped by question type ({ SingleCorrect: [...], ... }),
-      // so walk nested objects rather than expecting a flat array.
-      const mergeAttempts = (data: any, attemptMap: Map<string, any>): any => {
-        if (Array.isArray(data)) {
-          return data.map((q: any) => {
-            const a = attemptMap.get(q?.id);
-            return a ? { ...q, attemptStatus: a } : q;
-          });
-        }
-        if (data && typeof data === "object") {
-          const out: any = {};
-          for (const key in data) out[key] = mergeAttempts(data[key], attemptMap);
-          return out;
-        }
-        return data;
-      };
-
-      if (isCompleted) {
-        let payload: any = {
-          ...dbSessionData,
-          session: { ...dbSessionData.session, status: "COMPLETED" },
-        };
-
-        // Evaluation still pending: the DB may hold only the last autosave,
-        // so overlay the answers from the submitted report.
-        if (submittedEntry) {
-          try {
-            const report = await cacheService.getCache(
-              `${userId}:${testStatusId}:${submittedEntry.created_at}`,
-            );
-            const verdicts: any[] = report?.finalVerdict ?? [];
-            if (verdicts.length > 0) {
-              const map = new Map<string, any>();
-              verdicts.forEach((v: any) =>
-                map.set(v.questionId, {
-                  userAnswer: v.userAnswer ?? [],
-                  isVisited: v.isVisited ?? false,
-                  markedForReview: v.markedForReview ?? false,
-                  timeSpent: v.timeSpent ?? 0,
-                  status: v.isVisited
-                    ? v.userAnswer?.length > 0 ? AttemptStatus.answered : AttemptStatus.visited
-                    : AttemptStatus.notAnswered,
-                }),
-              );
-              payload = {
-                ...payload,
-                Physics: mergeAttempts(payload.Physics, map),
-                Chemistry: mergeAttempts(payload.Chemistry, map),
-                Mathematics: mergeAttempts(payload.Mathematics, map),
-              };
-            }
-          } catch (err) {
-            console.error("Error reading submitted report in getPaper:", err);
-          }
-        }
-
-        // Never merge in-progress autosave data over a submitted test.
-        return res
-          .status(200)
-          .json(new ApiResponse("Your question + test result", encryptPayload(payload)));
-      }
-
-      // ── Try Redis cache first ────────────────────────────────
-      const cachedUpdateData =
-        await dashboardCacheService.getTestUpdateDataFromReddis(
-          userId,
-          testStatusId,
-          createdAtStr,
-        );
-
-      // ── Redis MISS — return pure DB data ─────────────────────
-      if (!cachedUpdateData) {
-        console.log(
-          `⚠️ Redis MISS for testId: ${testStatusId}, returning DB data`,
-        );
-        return res
-          .status(200)
-          .json(new ApiResponse("Your question + test result", encryptPayload(dbSessionData)));
-      }
-
-      console.log(
-        `✅ Redis HIT for testId: ${testStatusId}, merging with DB questions`,
-      );
-
-      // ── Build lookup map from Redis attempts ─────────────────
-      const redisAttemptMap = new Map<string, any>();
-      (cachedUpdateData.questionStatus || []).forEach((q: any) => {
-        redisAttemptMap.set(q.questionId, {
-          userAnswer: q.userAnswer ?? null,
-          isVisited: q.isVisited ?? false,
-          markedForReview: q.markedForReview ?? false,
-          timeSpent: q.timeSpent ?? 0,
-          status: q.status ?? AttemptStatus.notAnswered,
-        });
-      });
-
-      // ── Merge Redis attempts into DB question arrays ──────────
-      const mergeSubject = (questions: any): any =>
-        mergeAttempts(questions, redisAttemptMap);
-
-      const mergedPayload = {
-        session: {
-          testId: testStatusId,
-          timeLeft: cachedUpdateData.timeLeft ?? dbSessionData.session.timeLeft,
-          activeSection:
-            cachedUpdateData.activeSection ??
-            dbSessionData.session.activeSection,
-          activeQuestionId:
-            cachedUpdateData.activeQuestionId ??
-            dbSessionData.session.activeQuestionId,
-          status: cachedUpdateData.state ?? dbSessionData.session.status,
-          startTime: dbSessionData.session.startTime,
-        },
-        paper: dbSessionData.paper,
-        Physics: mergeSubject(dbSessionData.Physics),
-        Chemistry: mergeSubject(dbSessionData.Chemistry),
-        Mathematics: mergeSubject(dbSessionData.Mathematics),
-      };
-
       return res
         .status(200)
-        .json(new ApiResponse("Your question + test result", encryptPayload(mergedPayload)));
+        .json(new ApiResponse("Your question + test result", encryptPayload(dbSessionData)));
     } catch (err: any) {
 
       console.log(err) ; 
@@ -225,21 +96,23 @@ class TestController {
       questionsById,
     }: detailsFromFrontend = req.body;
     const userId = req.user;
-    const createdAtStr = String(created_at ?? "");
 
     try {
       const questionStatusArray = Object.values(questionsById || {}).map(
-        (q: questionDetailsFromFrontend) => ({
-          isVisited: q.isVisited,
-          markedForReview: q.markedForReview,
-          questionId: q.questionId,
-          userAnswer: q.userAnswer,
-          timeSpent: q.timeSpentSeconds || 0,
-          status:
-            q.status === AttemptStatus.answered
-              ? AttemptStatus.answered
-              : AttemptStatus.notAnswered,
-        }),
+        (q: questionDetailsFromFrontend & { timeSpent?: number }) => {
+          const userAnswer = Array.isArray(q.userAnswer) ? q.userAnswer.map(String) : [];
+          return {
+            isVisited: !!q.isVisited,
+            markedForReview: !!q.markedForReview,
+            questionId: q.questionId,
+            userAnswer,
+            // The frontend sends `timeSpent`; reading only `timeSpentSeconds`
+            // stored 0 for every autosaved question.
+            timeSpent: Number(q.timeSpent ?? q.timeSpentSeconds ?? 0) || 0,
+            // "answeredAndMarked" has an answer too, so it counts as answered.
+            status: userAnswer.length > 0 ? AttemptStatus.answered : AttemptStatus.notAnswered,
+          };
+        },
       );
 
       const details: updatingDetails = {
@@ -255,16 +128,26 @@ class TestController {
         questionStatus: questionStatusArray,
       };
 
-      // ── Push to queue AND cache in Redis in parallel ──────────
-      await Promise.all([
-        updatingTestDetailsProducer.updateData(details),
-        dashboardCacheService.upsertTestUpdateData(
+      // ── 1. Merge into the cumulative Redis copy (gets a seq) ───
+      let seq: number | null | undefined;
+      try {
+        seq = await autosaveStore.save(
           userId,
           testId,
-          createdAtStr,
-          details,
-        ),
-      ]);
+          { paperId, timeLeft, activeSection, activeQuestionId, state },
+          questionStatusArray,
+        );
+      } catch (err: any) {
+        // Redis down: the queue message alone still carries this delta.
+        console.error("Autosave Redis save failed, queue only:", err?.message ?? err);
+      }
+      if (seq === null) {
+        // Already submitted: a late autosave must not change anything.
+        return res.status(200).json(new ApiResponse("Test already submitted"));
+      }
+
+      // ── 2. Ask the worker to write it to the DB (confirmed publish) ──
+      await updatingTestDetailsProducer.updateData({ ...details, seq });
 
       return res.status(200).json(new ApiResponse("Pushed in queue"));
     } catch (err: any) {
@@ -427,7 +310,11 @@ class TestController {
           `${userId}:${testId}:${created_at_string}`,
           testEvaluate,
         ),
-        dashboardCacheService.deleteTestUpdateData(userId, testId),
+        // Close the autosave copy: drops the answers (this submit has all of
+        // them) and makes later autosaves no-ops. Never fails the submit.
+        autosaveStore
+          .markSubmitted(userId, testId)
+          .catch((err) => console.error("autosaveStore.markSubmitted failed:", err?.message ?? err)),
       ]);
 
       console.log("CONTROLLER created_at_string:", created_at_string);
