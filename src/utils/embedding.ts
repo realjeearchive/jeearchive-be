@@ -1,4 +1,4 @@
-import fetch from "node-fetch";
+// Node 22 has fetch built in (node-fetch removed, step 2.8).
 import { NOMIC_API_KEY } from "../config/env";
 
 /**
@@ -31,7 +31,7 @@ export async function getEmbedding(text: string): Promise<number[]> {
         texts: [text], 
         task_type: "search_document" 
       }),
-      signal: controller.signal as any 
+      signal: controller.signal
     });
 
     clearTimeout(timeoutId);
