@@ -4,6 +4,7 @@ import { database } from "../lib/database";
 import { markingSchemePayload, paperDetails, questionDetails } from "../types/paper.types";
 import { exam } from "./exam.db";
 import ApiError from "../utils/ApiError";
+import { questionMetaCache } from "../services/questionMetaCache";
 
 class Paper {
   private db: PrismaClient;
@@ -44,6 +45,7 @@ class Paper {
           id: paperId,
         },
       });
+      await questionMetaCache.invalidate(); // step 4.1
     } catch (err) {
       throw err;
     }

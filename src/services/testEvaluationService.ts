@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { question } from "../repositories/question.db";
+import { questionMetaCache } from "./questionMetaCache";
 import {
   questionUpdateDetails,
   updatingDetails,
@@ -21,8 +21,9 @@ class TestEvaluation {
 
   async evaluation(lastStatus: updatingDetails, studentId: string) {
     try {
-      const gettingAllQuestionsOfPaper =
-        await question.gettingQuestionsInformation(lastStatus.paperId);
+      // In memory after the first submit of this paper (step 4.1).
+      const gettingAllQuestionsOfPaper: any[] =
+        await questionMetaCache.getPaper(lastStatus.paperId);
       let updateQuestion = new Map<string, questionUpdateDetails>();
 
       if (

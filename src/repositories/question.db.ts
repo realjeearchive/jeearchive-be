@@ -11,6 +11,7 @@ import { questionDetails } from "../types/paper.types";
 import { chapter } from "./chapter.db";
 import { backblaze } from "../lib/s3";
 import { encryptPayload } from "../utils/encryption";
+import { questionMetaCache } from "../services/questionMetaCache";
 
 class Question {
   private db: PrismaClient;
@@ -295,6 +296,7 @@ class Question {
           },
         },
       });
+      await questionMetaCache.invalidate(); // step 4.1: the paper now has one more question
     } catch (err) {
       throw err;
     }
@@ -303,6 +305,7 @@ class Question {
   async deletingQuestion(questionId: string) {
     try {
       await this.db.questions.delete({ where: { id: questionId } });
+      await questionMetaCache.invalidate(); // step 4.1
     } catch (err) {
       throw err;
     }
@@ -597,30 +600,6 @@ class Question {
     }
 
     return basePayload;
-  }
-
-  async gettingQuestionsInformation(paperId: string) {
-    try {
-      const paperDetails = await this.db.questions.findMany({
-        where: {
-          paperId: paperId,
-        },
-        include: {
-          subjects: true,
-          chapters: true,
-          papers: {
-            include: {
-              exam: true,
-            },
-          },
-        },
-      });
-
-      return paperDetails;
-    } catch (err: any) {
-      // FIXED: Added missing error propagation
-      throw err;
-    }
   }
 
   async gettingQuestionForChapter(chapterId: string, userId: string) {

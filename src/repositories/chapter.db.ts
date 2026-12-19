@@ -8,6 +8,7 @@ import {
 import ApiError from "../utils/ApiError";
 import { questionRedisclient, redisConfig } from "../lib/redis";
 import { RedisClientType } from "redis";
+import { questionMetaCache } from "../services/questionMetaCache";
 
 class Chapter {
   private db: PrismaClient;
@@ -49,6 +50,7 @@ class Chapter {
         id: payload.id,
       },
     });
+    await questionMetaCache.invalidate(); // step 4.1: its questions changed
   };
 
   // ---------------- GET CHAPTERS ----------------

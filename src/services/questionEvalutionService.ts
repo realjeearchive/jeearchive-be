@@ -1,6 +1,7 @@
 import { PrismaClient }        from "@prisma/client";
 import { database }            from "../lib/database";
 import { AnswerVerifyService } from "./answerVerifyService";
+import { questionMetaCache }   from "./questionMetaCache";
 
 // ─────────────────────────────────────────────
 // Input
@@ -41,7 +42,6 @@ export interface PracticeEvaluationResult {
 // ─────────────────────────────────────────────
 // Service
 // ─────────────────────────────────────────────
-
 class PracticeQuestionEvaluationService {
   private db: PrismaClient;
 
@@ -62,19 +62,8 @@ class PracticeQuestionEvaluationService {
     input: PracticeAttemptInput,
   ) {
     try {
-      // Fetch question data (JSON bug is fixed globally via database interceptor)
-      const questionData = await this.db.questions.findUnique({
-        where: { id: input.questionId },
-        include: {
-          subjects: true,
-          chapters: true,
-          papers: {
-            include: {
-              exam: true,
-            },
-          },
-        },
-      });
+      // In memory after the first answer to this question (step 4.1).
+      const questionData = await questionMetaCache.getQuestion(input.questionId);
 
       if (!questionData) throw new Error(`Question not found: ${input.questionId}`);
 
