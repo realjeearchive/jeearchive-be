@@ -1,3 +1,4 @@
+import { UserType } from "@prisma/client";
 import { Category, Class, Gender, Prisma, PrismaClient } from "@prisma/client";
 import { database } from "../lib/database";
 
@@ -28,7 +29,7 @@ class User {
 
   // creating the user with not verified status , it means right now user is not verified
   async creatingUser(details: userSignInputDetails) {
-    const { name, email, password, type } = details;
+    const { name, email, password } = details;
 
     try {
       await this.db.user.create({
@@ -37,7 +38,7 @@ class User {
           email: email,
           password: password,
           is_verified: false,
-          type: type,
+          type: UserType.Student,
         },
       });
     } catch (err: any) {
@@ -45,15 +46,34 @@ class User {
     }
   }
 
+  /**
+   * Signing up again with an email that was never verified: the new name
+   * and password win. Before, the first password stayed, so anyone could
+   * pre-register someone else's email with a password they knew, and it
+   * became that person's password once they verified the OTP.
+   */
+  async resetUnverifiedUser(details: userSignInputDetails) {
+    const { name, email, password } = details;
+    await this.db.user.updateMany({
+      where: { email, is_verified: false },
+      data: { name, password, type: UserType.Student },
+    });
+  }
+
   // for changing the is_verified status to be true
   async changingIsVerifiedStatus(email: string) {
     try {
-      await this.db.user.update({
+      // Only an unverified row changes, and it always becomes a Student:
+      // accounts created as Developer through the old signup hole can't
+      // become verified Developers (step 2.1).
+      await this.db.user.updateMany({
         where: {
           email: email,
+          is_verified: false,
         },
         data: {
           is_verified: true,
+          type: UserType.Student,
         },
       });
     } catch (err: any) {

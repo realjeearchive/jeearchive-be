@@ -68,7 +68,8 @@ export class AuthController {
   }
 
   public createUser = async (req: any, res: any) => {
-    const { name, email, password, type } = req.body;
+    // `type` in the body is ignored: everyone signs up as a Student (step 2.1).
+    const { name, email, password } = req.body;
 
     try {
       const hashedPassword: string = await hashPassword(password);
@@ -76,7 +77,6 @@ export class AuthController {
         name: name,
         email: email,
         password: hashedPassword,
-        type: type,
       };
 
       const checkingUserPresent = await user.checkingUserPresent(email);
@@ -84,7 +84,9 @@ export class AuthController {
         return res.status(409).json(new ApiError("User already exists"));
       }
       if (!checkingUserPresent) {
-        const creatingUser = await user.creatingUser(signinPayload);
+        await user.creatingUser(signinPayload);
+      } else {
+        await user.resetUnverifiedUser(signinPayload);
       }
 
       const otp = random6digitnumber();
@@ -412,7 +414,6 @@ export class AuthController {
           name: name || "User",
           email: email,
           password: hashedPassword,
-          type: "Student",
         };
 
         await user.creatingUser(signinPayload);
@@ -424,7 +425,14 @@ export class AuthController {
            await user.creatingStudent(informationOfUser.id);
         }
       } else if (!informationOfUser.is_verified) {
-        // User exists but is not verified (started manual signup but didn't finish)
+        // User exists but is not verified (started manual signup but didn't finish).
+        // Whoever started it may not be this Google user: drop the password
+        // they chose before verifying (step 2.1).
+        await user.resetUnverifiedUser({
+          name: informationOfUser.name || name || "User",
+          email,
+          password: await hashPassword(crypto.randomBytes(16).toString("hex")),
+        });
         await user.changingIsVerifiedStatus(email);
         await user.creatingStudent(informationOfUser.id);
         informationOfUser.is_verified = true;
