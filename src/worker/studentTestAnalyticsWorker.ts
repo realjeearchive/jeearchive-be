@@ -1,4 +1,5 @@
 import express from "express"; 
+import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 
 import { STUDENT_TEST_ANALYTICS_WORKER_PORT, REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD } from "../config/env";
@@ -29,6 +30,9 @@ const studentTestAnalyticsWorker = async () => {
 
       
         const app = express();
+
+      
+        app.get(METRICS_PATH, metricsHandler);
      
         const port = STUDENT_TEST_ANALYTICS_WORKER_PORT || 3006; 
 
@@ -57,4 +61,5 @@ const studentTestAnalyticsWorker = async () => {
     }
 };
 
+startMetricsLogger("worker:studentTestAnalyticsWorker");
 studentTestAnalyticsWorker() ;

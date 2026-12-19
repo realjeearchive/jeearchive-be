@@ -1,4 +1,5 @@
 import express from "express";
+import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { SubmitChapterAttemptConsumer } from "../rabbitmq/consumers/submitChapterAttempt-consumer";
 import redisManager from "../lib/redisManager";
@@ -28,6 +29,8 @@ const startSubmitChapterWorker = async () => {
     console.log("Submit Chapter Worker is now listening for messages...");
 
     const app = express();
+
+    app.get(METRICS_PATH, metricsHandler);
     const port = SUBMIT_CHAPTER_WISE_PORT || 3000; // Hardcoded fallback or use env
 
     app.get("/health", (req: any, res: any) => {
@@ -51,4 +54,5 @@ const startSubmitChapterWorker = async () => {
   }
 };
 
+startMetricsLogger("worker:submitChapterAttemptWorker");
 startSubmitChapterWorker();

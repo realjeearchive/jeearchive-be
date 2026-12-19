@@ -1,6 +1,70 @@
 import client, { Connection, Channel } from "amqplib";
 import { RABBITMQ_CONNECTION } from "../../config/env";
 import ApiError from "../../utils/ApiError";
+import { metrics } from "../../lib/metrics";
+
+// Every queue the app declares; used for depth stats in /internal/metrics?deep=1.
+const KNOWN_QUEUES = [
+  "updateTestDetails_queue",
+  "testEvalution_queue",
+  "submitChapterAttempt_queue",
+  "updateChapterAttempt_queue",
+  "studentTestAnalytics_queue",
+  "streak_update_queue",
+  "streak_update_queue_dead",
+  "email_queue",
+  "email_queue_dead",
+  "emailAdding_queue",
+];
+
+// Counts publishes, deliveries, acks and nacks (nack = message dropped today)
+// and time from delivery to ack, labelled by routing key. Step 0.2 baseline.
+function instrumentChannel(channel: any) {
+  const deliveredAt = new WeakMap<object, number>();
+
+  const publish = channel.publish.bind(channel);
+  channel.publish = (exchange: string, routingKey: string, content: Buffer, options?: any) => {
+    const ok = publish(exchange, routingKey, content, options);
+    metrics.inc(`mq.publish.${routingKey}`);
+    metrics.inc("mq.publishBytes", content?.length ?? 0);
+    if (ok === false) metrics.inc(`mq.publishBufferFull.${routingKey}`);
+    return ok;
+  };
+
+  const consume = channel.consume.bind(channel);
+  channel.consume = (queue: string, onMessage: (msg: any) => any, options?: any) =>
+    consume(
+      queue,
+      (msg: any) => {
+        if (msg) {
+          deliveredAt.set(msg, Date.now());
+          metrics.inc(`mq.delivered.${queue}`);
+          if (msg.fields?.redelivered) metrics.inc(`mq.redelivered.${queue}`);
+        }
+        return onMessage(msg);
+      },
+      options,
+    );
+
+  const settle = (kind: "ack" | "nack", msg: any) => {
+    const key = msg?.fields?.routingKey ?? "unknown";
+    metrics.inc(`mq.${kind}.${key}`);
+    const t = msg ? deliveredAt.get(msg) : undefined;
+    if (t !== undefined) metrics.recordHttp(`MQ ${key}`, kind === "ack" ? 200 : 500, Date.now() - t);
+  };
+
+  const ack = channel.ack.bind(channel);
+  channel.ack = (msg: any, ...rest: any[]) => {
+    settle("ack", msg);
+    return ack(msg, ...rest);
+  };
+
+  const nack = channel.nack.bind(channel);
+  channel.nack = (msg: any, ...rest: any[]) => {
+    settle("nack", msg);
+    return nack(msg, ...rest);
+  };
+}
 
 class RabbitMQClient {
   private connection: any = null;
@@ -44,6 +108,7 @@ class RabbitMQClient {
 
       this.connection = await client.connect(RABBITMQ_CONNECTION);
       this.channel = await this.connection.createChannel();
+      instrumentChannel(this.channel);
       this.connected = true;
       this.reconnecting = false;
       this.reconnectAttempts = 0;
@@ -135,6 +200,28 @@ class RabbitMQClient {
     await this.connect();
   }
 
+  // Message/consumer counts per queue. Each check uses its own short-lived
+  // channel because checkQueue on a missing queue closes the channel (404).
+  async queueStats(): Promise<Record<string, unknown>> {
+    if (!this.connection || !this.connected) return { error: "not connected" };
+    const out: Record<string, unknown> = {};
+    for (const queue of KNOWN_QUEUES) {
+      let ch: any = null;
+      try {
+        ch = await this.connection.createChannel();
+        ch.on("error", () => {});
+        const q = await ch.checkQueue(queue);
+        out[queue] = { messages: q.messageCount, consumers: q.consumerCount };
+      } catch {
+        out[queue] = "missing";
+        ch = null;
+      } finally {
+        if (ch) await ch.close().catch(() => {});
+      }
+    }
+    return out;
+  }
+
   async getChannel(): Promise<Channel> {
     // If reconnection is in progress, wait until it resolves
     if (this.reconnecting) {
@@ -167,3 +254,4 @@ class RabbitMQClient {
 }
 
 export const rabbitMQClient = new RabbitMQClient();
+metrics.registerQueueStats(() => rabbitMQClient.queueStats());

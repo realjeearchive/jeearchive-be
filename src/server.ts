@@ -29,9 +29,11 @@ import { notificationRoutes } from "./routes/notification";
 import { bannerRoutes } from "./routes/banner";
 import { emailRepositories } from "./repositories/email.db";
 import { database } from "./lib/database";
+import { httpMetricsMiddleware, metricsHandler, METRICS_PATH, startMetricsLogger } from "./lib/metrics";
 
 const app = express();
 export const port = process.env.PORT || PORT || "10000";
+startMetricsLogger("api");
 
 // ==========================================
 // 1. MIDDLEWARES
@@ -39,6 +41,7 @@ export const port = process.env.PORT || PORT || "10000";
 // Behind Railway's proxy: take the client IP from X-Forwarded-For, so the
 // IP-keyed rate limiting on unauthenticated routes isn't one global bucket.
 app.set("trust proxy", 1);
+app.use(httpMetricsMiddleware);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());
@@ -59,6 +62,9 @@ app.use(
 app.use("/health", function (req: Request, res: Response) {
   res.status(200).json(new ApiResponse("Server is running good", "ok"));
 });
+
+// Baseline metrics (step 0.2). Off unless METRICS_TOKEN is set.
+app.get(METRICS_PATH, metricsHandler);
 
 // ==========================================
 // 3. API ROUTES

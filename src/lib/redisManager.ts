@@ -2,6 +2,7 @@ import { createClient, RedisClientType } from "redis";
 import { RedisInstanceConfig } from "../types/redis.types";
 import { REDIS_PORT } from "../config/env";
 import { HashRingService } from "../utils/hashRing";
+import { metrics } from "./metrics";
 
 class RedisManager {
   // Dual Hash Rings
@@ -60,6 +61,7 @@ class RedisManager {
       this.authRing.addNode(configs[i], client);
       const identifier = configs[i].type === 2 ? configs[i].url : configs[i].host;
       console.log(`Added node to AUTH Ring: ${identifier}`);
+      metrics.registerRedis(`ring:auth:${this.authRing.getActiveNodes().length}`, client as any);
     }
 
     if (dynamicOldConfigs.length > 0) {
@@ -76,6 +78,7 @@ class RedisManager {
       this.dashboardRing.addNode(configs[i], client);
       const identifier = configs[i].type === 2 ? configs[i].url : configs[i].host;
       console.log(`Added node to DASHBOARD Ring: ${identifier}`);
+      metrics.registerRedis(`ring:dashboard:${this.dashboardRing.getActiveNodes().length}`, client as any);
     }
 
     if (dynamicOldConfigs.length > 0) {

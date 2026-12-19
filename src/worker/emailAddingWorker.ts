@@ -1,4 +1,5 @@
 import express from "express"; 
+import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { EmailAddingConsumer } from "../rabbitmq/consumers/emailAdding-consumer";
 import { EMAIL_ADDING_WORKER_PORT } from "../config/env";
@@ -18,6 +19,9 @@ const startEmailAddingWorker = async () => {
 
       
         const app = express();
+
+      
+        app.get(METRICS_PATH, metricsHandler);
      
         const port = EMAIL_ADDING_WORKER_PORT || 3001; 
 
@@ -46,4 +50,5 @@ const startEmailAddingWorker = async () => {
     }
 };
 
+startMetricsLogger("worker:emailAddingWorker");
 startEmailAddingWorker();

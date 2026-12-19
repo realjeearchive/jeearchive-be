@@ -1,4 +1,5 @@
 import express from "express";
+import { metrics, metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { testStatus } from "../repositories/testStatus.db";
 import { WATCHDOG_INACTIVITY_THRESHOLD_SEC, WATCHDOG_INTERVAL, WATCHDOG_PORT } from "../config/env"; 
 
@@ -19,7 +20,9 @@ const startWatchdogWorker = async () => {
         const intervalId = setInterval(async () => {
             try {
                
-                await testStatus.autoPauseInactiveTests(INACTIVITY_THRESHOLD_SEC);
+                const paused = await testStatus.autoPauseInactiveTests(INACTIVITY_THRESHOLD_SEC);
+                metrics.inc("watchdog.cycles");
+                metrics.inc("watchdog.testsPaused", Number(paused ?? 0));
             } catch (err) {
                 console.error("Watchdog failed this cycle:", err);
                 
@@ -30,6 +33,11 @@ const startWatchdogWorker = async () => {
 
       
         const app = express();
+
+        
+
+      
+        app.get(METRICS_PATH, metricsHandler);
         const port = WATCHDOG_PORT || 3003;
 
         app.get("/health", (req: any , res:any) => {
@@ -56,4 +64,5 @@ const startWatchdogWorker = async () => {
     }
 };
 
+startMetricsLogger("worker:watchdogWorker");
 startWatchdogWorker();

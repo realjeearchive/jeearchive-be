@@ -7,6 +7,7 @@ import {
   REDIS_CACHE_EXPIRATION_SECONDS
 } from "../config/env";
 import { createClient, RedisClientType } from "redis";
+import { metrics } from "./metrics";
 
 export const REDIS_CACHE_EXPIRATION = REDIS_CACHE_EXPIRATION_SECONDS ? parseInt(REDIS_CACHE_EXPIRATION_SECONDS, 10) : 86400 * 7;
 
@@ -43,6 +44,9 @@ class RedisConfig {
       console.log("Questions Redis Connected")  
     )
     
+    metrics.registerRedis("bitmap(REDIS_HOST)", this.questionBitMapclient as any);
+    metrics.registerRedis("questions(QUESTION_STORE_REDIS_URL)", this.questionsClient as any);
+
     this.connect();
     
   }

@@ -1,4 +1,5 @@
 import express from "express";
+import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { UpdateTestDetailsConsumer } from "../rabbitmq/consumers/updateTestDetails-consumer";
 import { UPDATE_WORKER_PORT } from "../config/env"; 
@@ -29,6 +30,9 @@ const startUpdateWorker = async () => {
 
      
         const app = express();
+
+     
+        app.get(METRICS_PATH, metricsHandler);
         
     
         const port = UPDATE_WORKER_PORT || 3002; 
@@ -56,4 +60,5 @@ const startUpdateWorker = async () => {
     }
 };
 
+startMetricsLogger("worker:updateTestDetailsWorker");
 startUpdateWorker();
