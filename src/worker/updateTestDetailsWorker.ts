@@ -4,7 +4,9 @@ import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { UpdateTestDetailsConsumer } from "../rabbitmq/consumers/updateTestDetails-consumer";
 import { UPDATE_WORKER_PORT } from "../config/env"; 
 import { ensureRedisRings } from "../lib/redisBootstrap";
-import { REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD } from "../config/env";
+import { metrics } from "../lib/metrics";
+import { sweepDueAutosaves } from "../services/autosaveFlushService";
+import { autosaveDbIntervalMs } from "../services/autosaveStore";
 
 const startUpdateWorker = async () => {
     try {
@@ -21,6 +23,24 @@ const startUpdateWorker = async () => {
         await updateConsumer.start();
         
         console.log("Update Worker is now listening for messages...");
+
+        // Write-behind (step 3.2): write tests that stopped autosaving.
+        let sweepId: NodeJS.Timeout | undefined;
+        if (autosaveDbIntervalMs() > 0) {
+            let running = false;
+            sweepId = setInterval(async () => {
+                if (running) return;
+                running = true;
+                try {
+                    metrics.inc("autosave.sweep.flushed", await sweepDueAutosaves());
+                } catch (err: any) {
+                    console.error("Autosave sweep failed:", err?.message ?? err);
+                } finally {
+                    running = false;
+                }
+            }, 60_000);
+            console.log(`Autosave write-behind on: DB every ${autosaveDbIntervalMs() / 1000}s per test.`);
+        }
 
      
         const app = express();
@@ -45,6 +65,7 @@ const startUpdateWorker = async () => {
   
         process.on("SIGTERM", async () => {
             console.log("SIGTERM received. Closing Update Worker...");
+            if (sweepId) clearInterval(sweepId);
             process.exit(0);
         });
 

@@ -12,7 +12,7 @@ import { testEvaluationProducer } from "../rabbitmq/producers/testEvalution-prod
 import { testEvaluation } from "../services/testEvaluationService";
 import { submittedReportCache } from "../services/submittedReportCache";
 import { metrics } from "../lib/metrics";
-import { autosaveStore } from "../services/autosaveStore";
+import { autosaveStore, autosaveDbIntervalMs } from "../services/autosaveStore";
 import { paper } from "../repositories/paper.db";
 import { encryptPayload } from "../utils/encryption";
 class TestController {
@@ -126,14 +126,19 @@ class TestController {
       };
 
       // ── 1. Merge into the cumulative Redis copy (gets a seq) ───
+      const now = Date.now();
       let seq: number | null | undefined;
+      let flushedAt = 0;
       try {
-        seq = await autosaveStore.save(
+        const saved = await autosaveStore.saveDetailed(
           userId,
           testId,
           { paperId, timeLeft, activeSection, activeQuestionId, state },
           questionStatusArray,
+          now,
         );
+        seq = saved ? saved.seq : null;
+        flushedAt = saved?.flushedAt ?? 0;
       } catch (err: any) {
         // Redis down: the queue message alone still carries this delta.
         console.error("Autosave Redis save failed, queue only:", err?.message ?? err);
@@ -141,6 +146,25 @@ class TestController {
       if (seq === null) {
         // Already submitted: a late autosave must not change anything.
         return res.status(200).json(new ApiResponse("Test already submitted"));
+      }
+
+      // ── Write-behind (step 3.2, when AUTOSAVE_DB_INTERVAL_SEC is set) ──
+      // Redis holds the answers; the DB is written at most once per
+      // interval per test (and by the worker's sweep once the student
+      // stops saving). Anything unusual goes to the DB right away.
+      const intervalMs = autosaveDbIntervalMs();
+      if (typeof seq === "number" && intervalMs > 0) {
+        let marked = false;
+        try {
+          await autosaveStore.markDirty(userId, testId, now);
+          marked = true;
+        } catch (err: any) {
+          console.error("Autosave markDirty failed, writing now:", err?.message ?? err);
+        }
+        const dueNow = !flushedAt || now - flushedAt >= intervalMs || (state && state !== "IN_PROGRESS");
+        if (marked && !dueNow) {
+          return res.status(200).json(new ApiResponse("Saved"));
+        }
       }
 
       // ── 2. Ask the worker to write it to the DB (confirmed publish) ──
@@ -287,6 +311,10 @@ class TestController {
         autosaveStore
           .markSubmitted(userId, testId)
           .catch((err) => console.error("autosaveStore.markSubmitted failed:", err?.message ?? err)),
+        // Submit wrote everything: nothing left for the write-behind sweep.
+        autosaveStore
+          .clearDirty(userId, testId, Number.MAX_SAFE_INTEGER)
+          .catch((err) => console.error("autosaveStore.clearDirty failed:", err?.message ?? err)),
       ]);
 
       // ── 3. Analytics in the worker. If this publish fails, the
