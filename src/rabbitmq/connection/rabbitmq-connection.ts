@@ -2,29 +2,19 @@ import client, { Connection, Channel } from "amqplib";
 import { RABBITMQ_CONNECTION } from "../../config/env";
 import ApiError from "../../utils/ApiError";
 import { metrics } from "../../lib/metrics";
+import { randomUUID } from "crypto";
+import { ALL_QUEUES, assertTopology } from "../topology";
 
-// Every queue the app declares; used for depth stats in /internal/metrics?deep=1.
-const KNOWN_QUEUES = [
-  "updateTestDetails_queue",
-  "testEvalution_queue",
-  "submitChapterAttempt_queue",
-  "updateChapterAttempt_queue",
-  "studentTestAnalytics_queue",
-  "streak_update_queue",
-  "streak_update_queue_dead",
-  "email_queue",
-  "email_queue_dead",
-  "emailAdding_queue",
-];
+const PUBLISH_CONFIRM_TIMEOUT_MS = 10_000;
 
-// Counts publishes, deliveries, acks and nacks (nack = message dropped today)
+// Counts publishes, deliveries, acks and nacks (nack = message dropped)
 // and time from delivery to ack, labelled by routing key. Step 0.2 baseline.
 function instrumentChannel(channel: any) {
   const deliveredAt = new WeakMap<object, number>();
 
   const publish = channel.publish.bind(channel);
-  channel.publish = (exchange: string, routingKey: string, content: Buffer, options?: any) => {
-    const ok = publish(exchange, routingKey, content, options);
+  channel.publish = (exchange: string, routingKey: string, content: Buffer, options?: any, cb?: any) => {
+    const ok = publish(exchange, routingKey, content, options, cb);
     metrics.inc(`mq.publish.${routingKey}`);
     metrics.inc("mq.publishBytes", content?.length ?? 0);
     if (ok === false) metrics.inc(`mq.publishBufferFull.${routingKey}`);
@@ -107,8 +97,11 @@ class RabbitMQClient {
       }
 
       this.connection = await client.connect(RABBITMQ_CONNECTION);
-      this.channel = await this.connection.createChannel();
+      // Confirm channel: the broker acknowledges every publish (see publish()).
+      this.channel = await this.connection.createConfirmChannel();
       instrumentChannel(this.channel);
+      // Declare exchanges/queues/bindings once per connection (step 1.3).
+      await assertTopology(this.connection, this.channel);
       this.connected = true;
       this.reconnecting = false;
       this.reconnectAttempts = 0;
@@ -162,6 +155,12 @@ class RabbitMQClient {
 
     } catch (error: any) {
       console.error("RabbitMQ Connection Failed:", error.message);
+      // Don't leak a half-set-up connection (e.g. topology failed).
+      const stale = this.connection;
+      if (stale) {
+        this.connection = null;
+        stale.close().catch(() => {});
+      }
       this.connected = false;
       this.channel = null;
       this.connection = null;
@@ -205,7 +204,7 @@ class RabbitMQClient {
   async queueStats(): Promise<Record<string, unknown>> {
     if (!this.connection || !this.connected) return { error: "not connected" };
     const out: Record<string, unknown> = {};
-    for (const queue of KNOWN_QUEUES) {
+    for (const queue of ALL_QUEUES) {
       let ch: any = null;
       try {
         ch = await this.connection.createChannel();
@@ -220,6 +219,51 @@ class RabbitMQClient {
       }
     }
     return out;
+  }
+
+  /**
+   * Publishes and waits until RabbitMQ confirms it has stored the message
+   * (persistent, on a confirm channel). Rejects on nack, channel close or
+   * after 10 s, so callers can report failure instead of a false "saved".
+   */
+  async publish(
+    exchange: string,
+    routingKey: string,
+    body: unknown,
+    options: { headers?: Record<string, unknown> } = {},
+  ): Promise<void> {
+    const channel: any = await this.getChannel();
+    const content = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`RabbitMQ publish confirm timeout (${routingKey})`)),
+        PUBLISH_CONFIRM_TIMEOUT_MS,
+      );
+      try {
+        channel.publish(
+          exchange,
+          routingKey,
+          content,
+          {
+            persistent: true,
+            contentType: "application/json",
+            messageId: randomUUID(),
+            ...options,
+            headers: { "x-published-at": Date.now(), ...(options.headers ?? {}) },
+          },
+          (err: any) => {
+            clearTimeout(timer);
+            if (err) {
+              metrics.inc(`mq.publishNacked.${routingKey}`);
+              reject(err instanceof Error ? err : new Error(`RabbitMQ nacked publish (${routingKey})`));
+            } else resolve();
+          },
+        );
+      } catch (err) {
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
   }
 
   async getChannel(): Promise<Channel> {

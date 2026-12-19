@@ -1,30 +1,14 @@
-import { rabbitMQClient } from "../connection/rabbitmq-connection"; 
+import { rabbitMQClient } from "../connection/rabbitmq-connection";
+import { MAIN_EXCHANGE, ROUTING_KEYS } from "../topology";
 
-
+// Resolves only after RabbitMQ confirms the message is stored (step 1.3).
 export class EmailAddingProducer {
-  constructor() {
-  }
-
-  async add(email : string) {
+  async add(data: string) {
     try {
-      const channel = await rabbitMQClient.getChannel(); 
-
-      const exchange = "main_exchange";
-      const routingKey = "emailAdding.send";
-
-      await channel.assertExchange(exchange, "direct", { durable: true });
-
-      channel.publish(
-        exchange,
-        routingKey,
-        Buffer.from(JSON.stringify(email)),
-        { persistent: true }
-      );
-      
-      console.log(`Email is Send for adding in the database`);
-
+      await rabbitMQClient.publish(MAIN_EXCHANGE, ROUTING_KEYS.emailAdding, data);
+      console.log("Email queued for adding to the database");
     } catch (err: any) {
-      console.error("Producer Error:", err);
+      console.error("Email adding producer error:", err?.message ?? err);
       throw err;
     }
   }

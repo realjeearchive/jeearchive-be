@@ -1,30 +1,17 @@
 import { rabbitMQClient } from "../connection/rabbitmq-connection";
+import { MAIN_EXCHANGE, ROUTING_KEYS } from "../topology";
 
-class UpdatingTestDetailsProducer {
-    constructor() {}
-
-    async updateData(data: any) {
-        try {
-            const channel = await rabbitMQClient.getChannel();
-            const exchange = "main_exchange";
-            const routingKey = "UpdateTestDetails.update.it";
-
-            // Always assert the exchange exists before publishing
-            await channel.assertExchange(exchange, "direct", { durable: true });
-
-            channel.publish(
-                exchange,
-                routingKey,
-                Buffer.from(JSON.stringify(data)),
-                { persistent: true } // Ensures message survives server restart
-            );
-
-            console.log(`Update Test Details sent to RabbitMQ`);
-        } catch (err: any) {
-            console.error("Update Test Details Producer Error:", err);
-            throw err;
-        }
+// Resolves only after RabbitMQ confirms the message is stored (step 1.3).
+export class UpdatingTestDetailsProducer {
+  async updateData(data: any) {
+    try {
+      await rabbitMQClient.publish(MAIN_EXCHANGE, ROUTING_KEYS.updateTestDetails, data);
+      console.log("Update test details queued");
+    } catch (err: any) {
+      console.error("Update test details producer error:", err?.message ?? err);
+      throw err;
     }
+  }
 }
 
 export const updatingTestDetailsProducer = new UpdatingTestDetailsProducer();

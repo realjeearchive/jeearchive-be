@@ -1,6 +1,7 @@
 import redisManager from "../lib/redisManager";
 import { database } from "../lib/database";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
+import { MAIN_EXCHANGE, ROUTING_KEYS } from "../rabbitmq/topology";
 
 export interface StreakStatus {
   currentStreak: number;
@@ -134,40 +135,22 @@ class StreakCacheService {
   }
 
   private fireResetEvent(studentId: string) {
-    try {
-      rabbitMQClient.getChannel().then(channel => {
-        const exchange = "main_exchange";
-        const routingKey = "streak.reset";
-        channel.assertExchange(exchange, "direct", { durable: true });
-        channel.publish(
-          exchange,
-          routingKey,
-          Buffer.from(JSON.stringify({ studentId })),
-          { persistent: true }
-        );
-      });
-    } catch (err) {
-      console.error("Failed to publish streak reset to RabbitMQ", err);
-    }
+    // Fire-and-forget, but with a broker confirm and a logged failure
+    // (an unhandled rejection was possible before).
+    rabbitMQClient
+      .publish(MAIN_EXCHANGE, ROUTING_KEYS.streakReset, { studentId })
+      .catch((err) => console.error("Failed to publish streak reset to RabbitMQ", err?.message ?? err));
   }
 
+
   private fireUpdateEvent(studentId: string, currentStreak: number, maxStreak: number) {
-    try {
-      rabbitMQClient.getChannel().then(channel => {
-        const exchange = "main_exchange";
-        const routingKey = "streak.update";
-        channel.assertExchange(exchange, "direct", { durable: true });
-        channel.publish(
-          exchange,
-          routingKey,
-          Buffer.from(JSON.stringify({ studentId, currentStreak, maxStreak })),
-          { persistent: true }
-        );
-      });
-    } catch (err) {
-      console.error("Failed to publish streak update to RabbitMQ", err);
-    }
+    // Fire-and-forget, but with a broker confirm and a logged failure
+    // (an unhandled rejection was possible before).
+    rabbitMQClient
+      .publish(MAIN_EXCHANGE, ROUTING_KEYS.streakUpdate, { studentId, currentStreak, maxStreak })
+      .catch((err) => console.error("Failed to publish streak update to RabbitMQ", err?.message ?? err));
   }
+
 
   public async incrementActivity(studentId: string, count: number = 1): Promise<void> {
     const key = `${this.STREAK_PREFIX}${studentId}`;

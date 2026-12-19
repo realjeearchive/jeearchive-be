@@ -1,38 +1,14 @@
 import { rabbitMQClient } from "../connection/rabbitmq-connection";
+import { MAIN_EXCHANGE, ROUTING_KEYS } from "../topology";
 
-class UpdateChapterAttemptProducer {
-  private channel: any;
-
-  constructor() {}
-
-  async initialize() {
-    if (!this.channel) {
-      this.channel = await rabbitMQClient.getChannel();
-    }
-  }
-
+// Resolves only after RabbitMQ confirms the message is stored (step 1.3).
+export class UpdateChapterAttemptProducer {
   async updateAttemptData(data: any) {
     try {
-      await this.initialize();
-      const exchangeName = "main_exchange";
-      const routingKey = "UpdateChapterAttempt.update.it";
-
-      await this.channel.assertExchange(exchangeName, "direct", {
-        durable: true,
-      });
-
-      this.channel.publish(
-        exchangeName,
-        routingKey,
-        Buffer.from(JSON.stringify(data)),
-        {
-          persistent: true,
-        }
-      );
-
-      console.log("Chapter attempt update Pushed to the Queue");
+      await rabbitMQClient.publish(MAIN_EXCHANGE, ROUTING_KEYS.updateChapterAttempt, data);
+      console.log("Chapter attempt update queued");
     } catch (err: any) {
-      console.log("Error pushing chapter attempt to Queue: ", err);
+      console.error("Chapter attempt update producer error:", err?.message ?? err);
       throw err;
     }
   }

@@ -1,69 +1,17 @@
-import { Channel, ConsumeMessage } from "amqplib";
 import { emailRepositories } from "../../repositories/email.db";
-
-
+import { MqClient, startConsumer } from "../consumerRunner";
 
 export class EmailAddingConsumer {
-    private connection: any;
-    private readonly onReconnectHandler = () => this.start();
+  constructor(private readonly connection: MqClient) {}
 
-    constructor(connection: any) {
-        this.connection = connection;
-    }
-
-    async start() {
-        try {
-            this.connection.onReconnect?.(this.onReconnectHandler);
-            const channel = await this.connection.getChannel();
-            const exchangeName = "main_exchange";
-            const queueName = "emailAdding_queue";
-            const routingKey = "emailAdding.send";
-
-            // 1. Assert Exchange
-            await channel.assertExchange(exchangeName, "direct", { durable: true });
-
-            // 2. Assert Queue
-            await channel.assertQueue(queueName, { durable: true });
-
-            // 3. Bind Queue to Exchange with specific Routing Key
-            // This is CRITICAL: It tells RabbitMQ "Only put messages with key 'UpdateTestDetails.update.it' in this queue"
-            await channel.bindQueue(queueName, exchangeName, routingKey);
-
-            console.log("Email Adding Consumer waiting for messages...");
-
-            // 4. Consume
-            channel.prefetch(1);
-            channel.consume(queueName, async (msg: ConsumeMessage | null) => {
-                if (!msg) {
-                    console.warn("[EmailAddingConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
-                    this.connection.forceReconnect?.();
-                    return;
-                }
-
-                try {
-                    const data = JSON.parse(msg.content.toString());
-                    
-                    console.log(`Processing Email addition for: ${data}`);
-
-                    // --- ACTUAL WORKER LOGIC ---
-                    await emailRepositories.adding(data) ; 
-
-                    // ---------------------------
-
-                    channel.ack(msg);
-                    console.log("Email is Added SuccessFully");
-
-                } catch (err) {
-                    console.error("Email is adding gets failed:", err);
-                    
-    
-                    channel.nack(msg, false, false);
-                }
-            });
-
-        } catch (error: any) {
-            console.error("Error in  Email Adding Consumer:", error);
-            throw error;
-        }
-    }
+  async start() {
+    await startConsumer<string>(this.connection, {
+      name: "EmailAddingConsumer",
+      queue: "emailAdding_queue",
+      handler: async (data) => {
+        await emailRepositories.adding(data);
+        console.log("Email added");
+      },
+    });
+  }
 }

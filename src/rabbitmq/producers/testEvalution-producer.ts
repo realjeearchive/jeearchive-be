@@ -1,30 +1,17 @@
 import { rabbitMQClient } from "../connection/rabbitmq-connection";
+import { MAIN_EXCHANGE, ROUTING_KEYS } from "../topology";
 
-class TestEvaluationProducer {
-    constructor() {}
-
-    async evaluateTheData(data: any) {
-        try {
-            const channel = await rabbitMQClient.getChannel();
-            const exchange = "main_exchange";
-            const routingKey = "TestEvaluation.it";
-
-            // Always assert the exchange exists before publishing
-            await channel.assertExchange(exchange, "direct", { durable: true });
-           
-            channel.publish(
-                exchange,
-                routingKey,
-                Buffer.from(JSON.stringify(data)),
-                { persistent: true } // Ensures message survives server restart
-            );
-
-            console.log(`Update Test Details sent to RabbitMQ`);
-        } catch (err: any) {
-            console.error("Update Test Details Producer Error:", err);
-            throw err;
-        }
+// Resolves only after RabbitMQ confirms the message is stored (step 1.3).
+export class TestEvaluationProducer {
+  async evaluateTheData(data: any) {
+    try {
+      await rabbitMQClient.publish(MAIN_EXCHANGE, ROUTING_KEYS.testEvaluation, data);
+      console.log("Test evaluation queued");
+    } catch (err: any) {
+      console.error("Test evaluation producer error:", err?.message ?? err);
+      throw err;
     }
+  }
 }
 
 export const testEvaluationProducer = new TestEvaluationProducer();

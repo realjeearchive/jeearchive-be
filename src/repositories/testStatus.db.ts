@@ -201,7 +201,15 @@ class TestStatus {
   // =================================================================
   // 3. UPDATING TEST DETAILS
   // =================================================================
-  async updatingTestDetails(updateDetails: updatingDetails) {
+  /**
+   * @param options.staleBefore  set when this autosave is a *retry*: its
+   *   original publish time (ms). Question rows written after that time hold
+   *   newer answers and are left alone, so a delayed retry can't overwrite them.
+   */
+  async updatingTestDetails(
+    updateDetails: updatingDetails,
+    options: { staleBefore?: number } = {},
+  ) {
     try {
       const existingTest = await this.db.testStatus.findUnique({
         where: { id: updateDetails.testId },
@@ -224,23 +232,43 @@ class TestStatus {
         return null;
       }
 
+      const staleBefore =
+        options.staleBefore !== undefined ? new Date(options.staleBefore) : undefined;
+      const now = new Date();
+
       await this.db.$transaction(
         async (tx) => {
           // ── Update parent test state ─────────────────────────────
           // Conditional on not-COMPLETED so it stays safe even if the submit
           // lands between the check above and this write.
+          // A retried (stale) autosave only updates the parent if nothing
+          // newer has been saved since it was sent.
           const { count } = await tx.testStatus.updateMany({
-            where: { id: updateDetails.testId, status: { not: "COMPLETED" } },
+            where: {
+              id: updateDetails.testId,
+              status: { not: "COMPLETED" },
+              ...(staleBefore ? { updated_at: { lt: staleBefore } } : {}),
+            },
             data: {
               timeLeft:         updateDetails.timeLeft,
               activeSection:    updateDetails.activeSection,
               activeQuestionId: updateDetails.activeQuestionId,
-              updated_at:       new Date(),
+              updated_at:       now,
               // An autosave never completes a test; only finalSubmitTest does.
               status:           updateDetails.state === "COMPLETED" ? existingTest.status : updateDetails.state,
             },
           });
-          if (count === 0) return;
+          if (count === 0) {
+            if (!staleBefore) return; // completed meanwhile
+            // Stale retry: the parent had newer data, but some of this
+            // message's questions may still be missing. Continue unless the
+            // test was completed meanwhile.
+            const current = await tx.testStatus.findUnique({
+              where: { id: updateDetails.testId },
+              select: { status: true },
+            });
+            if (!current || current.status === "COMPLETED") return;
+          }
 
           // ── Upsert all questions from frontend ───────────────────
           if (updateDetails.questionStatus?.length > 0) {
@@ -282,6 +310,9 @@ class TestStatus {
                 status:          q.status || "notAnswered",
                 isVisited:       q.isVisited || false,
                 markedForReview: q.markedForReview || false,
+                // Not @updatedAt in the schema, so set it explicitly: the
+                // stale-retry guard below compares against it.
+                updated_at:      now,
               };
 
               if (existingSet.has(q.questionId)) {
@@ -306,16 +337,25 @@ class TestStatus {
             // 3. Update existing records
             if (toUpdate.length > 0) {
               await Promise.all(
-                toUpdate.map(u => 
-                  tx.testQuestionAttemptStatus.update({
-                    where: {
-                      questionId_testStatusId: {
-                        questionId: u.questionId,
-                        testStatusId: updateDetails.testId
-                      }
-                    },
-                    data: u.data
-                  })
+                toUpdate.map(u =>
+                  staleBefore
+                    ? tx.testQuestionAttemptStatus.updateMany({
+                        where: {
+                          questionId: u.questionId,
+                          testStatusId: updateDetails.testId,
+                          updated_at: { lt: staleBefore },
+                        },
+                        data: u.data,
+                      })
+                    : tx.testQuestionAttemptStatus.update({
+                        where: {
+                          questionId_testStatusId: {
+                            questionId: u.questionId,
+                            testStatusId: updateDetails.testId
+                          }
+                        },
+                        data: u.data
+                      })
                 )
               );
             }

@@ -1,71 +1,28 @@
-import { Channel, ConsumeMessage } from "amqplib";
 import { testStatus } from "../../repositories/testStatus.db";
 import { testSyncService } from "../../services/testSyncService";
+import { MqClient, startConsumer } from "../consumerRunner";
 
 export class UpdateFinalEvaluationConsumer {
-    private connection: any;
-    private readonly onReconnectHandler = () => this.start();
+  constructor(private readonly connection: MqClient) {}
 
-    constructor(connection: any) {
-        this.connection = connection;
-    }
+  async start() {
+    await startConsumer<any>(this.connection, {
+      name: "TestEvaluationConsumer",
+      queue: "testEvalution_queue",
+      // Both steps are safe to repeat: finalSubmitTest writes the same final
+      // answers again, and syncAfterSubmission skips tests already analyzed
+      // (its analytics write and the isAnalyzed flag are one transaction).
+      handler: async (data) => {
+        console.log(`Processing Test Evaluation for student: ${data.studentId}`);
 
-    async start() {
-        try {
-            this.connection.onReconnect?.(this.onReconnectHandler);
-            const channel      = await this.connection.getChannel();
-            const exchangeName = "main_exchange";
-            const queueName    = "testEvalution_queue";
-            const routingKey   = "TestEvaluation.it";
+        // Step 1: Save all question verdicts to DB, mark test COMPLETED
+        await testStatus.finalSubmitTest(data.testId, data.studentId, data.created_at, data.report);
 
-            await channel.assertExchange(exchangeName, "direct", { durable: true });
-            await channel.assertQueue(queueName, { durable: true });
-            await channel.bindQueue(queueName, exchangeName, routingKey);
+        // Step 2: Build SummaryReport from saved DB data → persist analytics → clean up Redis
+        await testSyncService.syncAfterSubmission(data.testId, data.studentId);
 
-            console.log("Test Evaluation Consumer waiting for messages...");
-
-            channel.prefetch(1);
-            channel.consume(queueName, async (msg: ConsumeMessage | null) => {
-                if (!msg) {
-                    console.warn("[UpdateFinalEvaluationConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
-                    this.connection.forceReconnect?.();
-                    return;
-                }
-
-                try {
-                    const data = JSON.parse(msg.content.toString());
-                    console.log(`Processing Test Evaluation for student: ${data.studentId}`);
-
-                    // Step 1: Save all question verdicts to DB, mark test COMPLETED
-                    await testStatus.finalSubmitTest(
-                        data.testId,
-                        data.studentId,
-                        data.created_at,
-                        data.report,
-                    );
-
-                    // Step 2: Build SummaryReport from saved DB data →
-                    // persist to testAttemptSummary + all analytics tables →
-                    // clean up Redis (DB is now source of truth)
-                    await testSyncService.syncAfterSubmission(
-                        data.testId,
-                        data.studentId,
-                    );
-
-                    // Only ack AFTER both steps succeed
-                    channel.ack(msg);
-                    console.log(`Test ${data.testId} fully evaluated and synced`);
-
-                } catch (err) {
-                    console.error("Processing failed for Test Evaluation:", err);
-                    // nack without requeue — prevents infinite retry loop on bad data
-                    channel.nack(msg, false, false);
-                }
-            });
-
-        } catch (error: any) {
-            console.error("Error in TestEvaluation Consumer:", error);
-            throw error;
-        }
-    }
+        console.log(`Test ${data.testId} fully evaluated and synced`);
+      },
+    });
+  }
 }

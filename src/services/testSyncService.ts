@@ -77,6 +77,9 @@ class TestSyncService {
         console.log(
           `[TestSync] Test ${testStatusId} already analyzed, skipping`,
         );
+        // A retry after the analytics transaction committed but the Redis
+        // cleanup failed: finish the cleanup.
+        await this.cleanupRedis(studentId, testStatusId);
         return;
       }
 

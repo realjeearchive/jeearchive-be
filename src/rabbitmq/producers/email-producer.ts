@@ -1,36 +1,15 @@
-import { rabbitMQClient } from "../connection/rabbitmq-connection"; 
+import { rabbitMQClient } from "../connection/rabbitmq-connection";
+import { MAIN_EXCHANGE, ROUTING_KEYS } from "../topology";
 import { NotificationMessage } from "../../interfaces/notificationInterface";
 
+// Resolves only after RabbitMQ confirms the message is stored (step 1.3).
 export class EmailProducer {
-  constructor() {}
-
   async send(data: NotificationMessage) {
     try {
-      const channel = await rabbitMQClient.getChannel(); 
-      console.log(data); 
-      console.log("From the producer");
-      
-      const exchange = "main_exchange";
-      const routingKey = "email.send";
-
-      await channel.assertExchange(exchange, "direct", { durable: true });
-
-      // 1. Convert the class instance properties into a JSON string
-      const jsonString = JSON.stringify(data);
-      
-      // 2. Convert the string into raw bytes (Buffer) for RabbitMQ
-      const bufferData = Buffer.from(jsonString);
-      channel.publish(
-        exchange,
-        routingKey,
-        bufferData, // <-- Send the Buffer, not the object
-        { persistent: true }
-      );
-      
-      console.log(`OTP Sent via RabbitMQ`);
-
+      await rabbitMQClient.publish(MAIN_EXCHANGE, ROUTING_KEYS.email, data);
+      console.log("Email queued");
     } catch (err: any) {
-      console.error("Producer Error:", err);
+      console.error("Email producer error:", err?.message ?? err);
       throw err;
     }
   }

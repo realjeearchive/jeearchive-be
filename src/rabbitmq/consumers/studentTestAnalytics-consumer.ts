@@ -1,91 +1,34 @@
-import { Channel, ConsumeMessage } from "amqplib";
 import { analytics } from "../../repositories/analytics.db";
 import { cacheService } from "../../lib/caching";
 import { cachingDataTestUpperLayer } from "../../types/caching.types";
+import { MqClient, startConsumer } from "../consumerRunner";
 
+// Note: nothing publishes to this queue today (plan step 3.5).
 export class StudentTestAnanlyticsConsumer {
-  private connection: any;
-  private readonly onReconnectHandler = () => this.start();
-
-  constructor(connection: any) {
-    this.connection = connection;
-  }
+  constructor(private readonly connection: MqClient) {}
 
   async start() {
-    try {
-      this.connection.onReconnect?.(this.onReconnectHandler);
-      const channel = await this.connection.getChannel();
-      const exchangeName = "main_exchange";
-      const queueName = "studentTestAnalytics_queue";
-      const routingKey = "studentAnalytics.update.it";
+    await startConsumer<any>(this.connection, {
+      name: "StudentTestAnalyticsConsumer",
+      queue: "studentTestAnalytics_queue",
+      handler: async (data, ctx) => {
+        console.log(`Processing Student Test Analytics Update for User: ${data.studentId}`);
 
-      // 1. Assert Exchange
-      await channel.assertExchange(exchangeName, "direct", { durable: true });
+        await ctx.step("persist", () =>
+          analytics.persistTestAnalytics(data.testId, data.studentId, data.report),
+        );
 
-      // 2. Assert Queue
-      await channel.assertQueue(queueName, { durable: true });
+        await cacheService.deleteCache(`${data.studentId}:${data.testId}:${data.created_at}`);
 
-      // 3. Bind Queue to Exchange with specific Routing Key
-      // This is CRITICAL: It tells RabbitMQ "Only put messages with key 'UpdateTestDetails.update.it' in this queue"
-      await channel.bindQueue(queueName, exchangeName, routingKey);
-
-      console.log("Stduent Test Analytics Consumer waiting for messages...");
-
-      // 4. Consume
-      channel.prefetch(1);
-      channel.consume(queueName, async (msg: ConsumeMessage | null) => {
-        if (!msg) {
-          console.warn("[StudentTestAnanlyticsConsumer] Consumer cancelled by RabbitMQ. Triggering reconnect...");
-          this.connection.forceReconnect?.();
-          return;
+        const upperLayer: cachingDataTestUpperLayer = await cacheService.getCache(
+          `${data.studentId}:testUpperLayer`,
+        );
+        if (upperLayer?.testId?.length) {
+          upperLayer.testId = upperLayer.testId.filter((entry: any) => entry.id !== data.testId);
+          await cacheService.setCache(`${data.studentId}:testUpperLayer`, upperLayer);
         }
-
-        try {
-          const data = JSON.parse(msg.content.toString());
-
-          console.log(
-            `Processing Student Test Analytics Update for User: ${data.studentId}`,
-          );
-
-          await analytics.persistTestAnalytics(
-            data.testId,
-            data.studentId,
-            data.report,
-          );
-
-          await cacheService.deleteCache(
-            `${data.studentId}:${data.testId}:${data.created_at}`,
-          );
-
-          const upperLayer: cachingDataTestUpperLayer =
-            await cacheService.getCache(`${data.studentId}:testUpperLayer`);
-
-          if (upperLayer?.testId?.length) {
-            upperLayer.testId = upperLayer.testId.filter(
-              (entry: any) => entry.id !== data.testId,
-            );
-            await cacheService.setCache(
-              `${data.studentId}:testUpperLayer`,
-              upperLayer,
-            );
-          }
-
-          channel.ack(msg);
-          console.log(
-            "Update The Student Test Analytics  Evaluated SuccessFully",
-          );
-        } catch (err) {
-          console.error(
-            "Processing failed for  Student Test Analytics :",
-            err,
-          );
-
-          channel.nack(msg, false, false);
-        }
-      });
-    } catch (error: any) {
-      console.error("Error in   Student Test Analytics  Consumer:", error);
-      throw error;
-    }
+        console.log("Student test analytics processed");
+      },
+    });
   }
 }
