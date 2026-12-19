@@ -5,6 +5,35 @@ import { database } from "../lib/database";
 import { PrismaClient } from "@prisma/client";
 import { BitmapCheckResult, SeenQuestionsResult } from "../types/uniqueQuestion.types";
 import { streakCacheService } from "./streakCacheService";
+import { RedisScript } from "../lib/redisScript";
+
+// ─── Bitmap helpers (step 4.3) ────────────────────────────────────────────────
+// Redis bit offset i is bit (7 - i % 8) of byte i / 8 (most significant first).
+export function isBitSet(bitmap: Buffer, bitIndex: number): boolean {
+  const byte = bitIndex >> 3;
+  return byte < bitmap.length && (bitmap[byte] & (0x80 >> (bitIndex & 7))) !== 0;
+}
+
+export function countSetBits(bitmap: Buffer): number {
+  let n = 0;
+  for (let i = 0; i < bitmap.length; i++) {
+    let b = bitmap[i];
+    while (b) {
+      b &= b - 1;
+      n++;
+    }
+  }
+  return n;
+}
+
+// KEYS: index hash, counter. ARGV: questionId. Returns its bit index.
+const REGISTER = new RedisScript(`
+local idx = redis.call("HGET", KEYS[1], ARGV[1])
+if idx then return tonumber(idx) end
+idx = redis.call("INCR", KEYS[2])
+redis.call("HSET", KEYS[1], ARGV[1], idx)
+return idx
+`);
 
 // ─── Registry ─────────────────────────────────────────────────────────────────
 
@@ -99,8 +128,12 @@ class QuestionBitmapRegistry {
       return this.questionToIndex.get(questionId)!;
     }
 
-    const newIndex = await this.redis.incr(this.COUNTER_KEY);
-    await this.redis.hSet(this.MAP_HASH_KEY, questionId, newIndex.toString());
+    // Atomic (step 4.3): reuse the index if another process already
+    // registered this question. Before, two processes each took a new index
+    // for the same question, so its bits were split between two offsets.
+    const newIndex = Number(
+      await REGISTER.run(this.redis, [this.MAP_HASH_KEY, this.COUNTER_KEY], [questionId]),
+    );
 
     this.questionToIndex.set(questionId, newIndex);
     this.indexToQuestion.set(newIndex, questionId);
@@ -206,52 +239,40 @@ class QuestionBitmapRegistry {
     this.ensureLoaded();
 
     const key = this.studentKey(studentId);
-    
-    // Cold Start: Check if the key exists, rebuild from Postgres if missing
-    const keyExists = await this.redis.exists(key);
-    if (!keyExists) {
+
+    // Step 4.3: read the whole bitmap with ONE GET (a few hundred bytes) and
+    // decode it here. Before: EXISTS + BITCOUNT + one GETBIT per known
+    // question (3,000+ commands) on every chapter page and dashboard.
+    let bitmap = await this.readBitmap(key);
+
+    // Cold start: no bitmap yet, rebuild it from the DB (as before).
+    if (bitmap === null) {
       console.log(`[QuestionBitmapRegistry] Cold start triggered for student ${studentId}`);
       await this.syncFromDB(studentId);
+      bitmap = await this.readBitmap(key);
     }
 
-    const totalUnique = await this.redis.bitCount(key);
-
-    if (totalUnique === 0) return { totalUnique: 0, questionIds: [] };
-
-   
-    const pipeline = this.redis.multi();
-    
-    // Get all registered bit indexes from our in-memory map
-    const allKnownIndexes = Array.from(this.indexToQuestion.keys());
-
-    if (allKnownIndexes.length === 0) {
-      return { totalUnique, questionIds: [] };
-    }
-
-   
-    for (const bitIndex of allKnownIndexes) {
-      pipeline.getBit(key, bitIndex);
-    }
-
-
-    const bitResults = (await pipeline.exec()) as unknown as number[];
+    const totalUnique = bitmap ? countSetBits(bitmap) : 0; // same as BITCOUNT
+    if (!bitmap || totalUnique === 0) return { totalUnique: 0, questionIds: [] };
 
     const questionIds: string[] = [];
-
-    // Map the 1/0 results back to their actual question IDs
-    allKnownIndexes.forEach((bitIndex, arrayPosition) => {
-      // bitResults[arrayPosition] is now safely typed as a number
-      if (bitResults[arrayPosition] === 1) {
-        const qId = this.indexToQuestion.get(bitIndex);
-        if (qId) {
-          questionIds.push(qId);
-        }
-      }
-    });
-
-    console.log(`[QuestionBitmapRegistry] Successfully parsed ${questionIds.length} completed questions using Pipeline.`);
+    // Same order as before: the registry's insertion order.
+    for (const [bitIndex, qId] of this.indexToQuestion) {
+      if (isBitSet(bitmap, bitIndex)) questionIds.push(qId);
+    }
 
     return { totalUnique, questionIds };
+  }
+
+  /** The student's bitmap as raw bytes, or null if the key doesn't exist. */
+  private async readBitmap(key: string): Promise<Buffer | null> {
+    const raw = await (this.redis as any)
+      .withTypeMapping({ [redis.RESP_TYPES.BLOB_STRING]: Buffer })
+      .get(key);
+    if (raw === null || raw === undefined) return null;
+    // A text reply would have lost bytes >= 0x80: fail loudly, never guess.
+    if (!Buffer.isBuffer(raw)) throw new Error("[QuestionBitmapRegistry] bitmap GET did not return bytes");
+    return raw;
   }
 
   // ── RECONCILIATION ───────────────────────────────────────────────────────────
