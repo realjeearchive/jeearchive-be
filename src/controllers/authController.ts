@@ -14,12 +14,12 @@ import ApiError from "../utils/ApiError";
 import ApiResponse from "../utils/ApiResponse";
 import { random6digitnumber } from "../utils/generateOtp";
 import {
+  decodeAccessToken,
   generateAccessToken,
   verifiyingRefeshToken,
 } from "../utils/jwtToken";
+import { otpStore, otpFailureMessage } from "../services/otpStore";
 import { comparePasswords, hashPassword } from "../utils/password";
-import { redisConfig } from "../lib/redis";
-import redisManager from "../lib/redisManager"; // Fixed the import typo here
 import { NotificationMessage } from "../interfaces/notificationInterface";
 import { NotificationBuilder } from "../interfaces/notificationBuilder";
 
@@ -60,6 +60,11 @@ async function accessTokenPayload(
   return payload;
 }
 
+// Hash of a random password, compared against when the email is unknown so
+// both login failures take the same time (step 2.6). Same cost as real ones.
+let dummyHash: Promise<string> | null = null;
+const dummyPasswordHash = () => (dummyHash ??= hashPassword(crypto.randomBytes(16).toString("hex")));
+
 export class AuthController {
   private db: PrismaClient | any;
 
@@ -90,7 +95,6 @@ export class AuthController {
       }
 
       const otp = random6digitnumber();
-      const redis_key = redisConfig.getRedisEmailKey(email);
       const otp_expire_time = Number(OTP_EXPIRE_TIME) || 300;
 
 
@@ -101,17 +105,8 @@ export class AuthController {
 
       await emailProducer.send(payload);
 
-      // 1. Get the correct Redis Auth instance for this specific email
-      const redisClient = redisManager.getAuthRedis(email);
-
-      console.log(
-        `4. Saving to Redis Node [${redisManager.authRing.getNodeConfig(email)?.host}]...`,
-      );
-
-      // 2. Use setEx for modern node-redis syntax
-      await redisClient.setEx(redis_key, otp_expire_time, String(otp));
-
-      console.log("5. Saved to Redis");
+      // Saves the code and resets its wrong-guess counter (step 2.6).
+      await otpStore.save(email, otp, otp_expire_time);
       return res.status(200).json(new ApiResponse("OTP is Sent Successfully"));
     } catch (err: any) {
       return res
@@ -122,20 +117,16 @@ export class AuthController {
 
   public verifySignupOtp = async (req: any, res: any) => {
     const { email, otp } = req.body;
+    if (typeof email !== "string" || !email || otp === undefined || otp === null) {
+      return res.status(400).json(new ApiError("Email and OTP are required"));
+    }
 
     try {
-      const key = redisConfig.getRedisEmailKey(email);
-
-      // Fetch the specific Redis instance assigned to this email
-      const redisClient = redisManager.getAuthRedis(email);
-      const storedOtp = await redisClient.get(key);
-
-      if (!storedOtp || storedOtp !== String(otp)) {
-        return res.status(404).json(new ApiError("OTP is expired or invalid"));
+      // At most 5 tries per code, constant-time compare, single use (2.6).
+      const check = await otpStore.verify(email, otp);
+      if (!check.ok) {
+        return res.status(404).json(new ApiError(otpFailureMessage(check)));
       }
-
-      // OTP verified, now delete it to prevent reuse
-      await redisClient.del(key);
 
       await user.changingIsVerifiedStatus(email);
       const informationOfUser: any = await user.checkingUserPresent(email);
@@ -166,23 +157,15 @@ export class AuthController {
   public verifyForgotPasswordOtp = async (req: any, res: any) => {
     const { email, otp } = req.body;
 
-    if (!email || !otp) {
+    if (typeof email !== "string" || !email || !otp) {
       return res.status(400).json(new ApiError("Email and OTP are required"));
     }
 
     try {
-      const key = redisConfig.getRedisEmailKey(email);
-
-      // Fetch the correct Redis instance
-      const redisClient = redisManager.getAuthRedis(email);
-      const storedOtp = await redisClient.get(key);
-
-      if (!storedOtp || storedOtp !== String(otp)) {
-        return res.status(400).json(new ApiError("OTP is expired or invalid"));
+      const check = await otpStore.verify(email, otp);
+      if (!check.ok) {
+        return res.status(400).json(new ApiError(otpFailureMessage(check)));
       }
-
-      // Delete OTP after successful verification
-      await redisClient.del(key);
 
       const userDetails = await user.userDetails(email);
 
@@ -210,7 +193,6 @@ export class AuthController {
       const userDetails: any = await user.checkingUserPresent(email);
       if (userDetails) {
         const otp = random6digitnumber();
-        const redis_key = redisConfig.getRedisEmailKey(email);
         const otp_expire_time = Number(OTP_EXPIRE_TIME) || 300;
 
         const payload: NotificationMessage = (new NotificationBuilder()).setToEmail(email)
@@ -221,9 +203,7 @@ export class AuthController {
 
         await emailProducer.send(payload);
 
-        // Fetch the correct Redis instance
-        const redisClient = redisManager.getAuthRedis(email);
-        await redisClient.setEx(redis_key, otp_expire_time, String(otp));
+        await otpStore.save(email, otp, otp_expire_time);
       }
 
       return res
@@ -249,10 +229,12 @@ export class AuthController {
       let originalUserId = req.user;
 
       if (accessToken) {
-        const { verifyAccessToken } = require("../utils/jwtToken");
-        const decoded = verifyAccessToken(accessToken);
-        if (decoded && decoded.id) {
-          originalUserId = decoded.id;
+        // authMiddleware already verified this token; read its user id.
+        try {
+          const decoded = decodeAccessToken(accessToken);
+          if (decoded.id) originalUserId = decoded.id;
+        } catch {
+          return res.status(401).json(new ApiError("Invalid or expired token"));
         }
       }
 
@@ -289,13 +271,15 @@ export class AuthController {
     const { email, password, remberMe } = req.body;
     try {
       const userdetails: userDetails | null = await user.userDetails(email);
-      if (!userdetails) {
-        return res.status(404).json(new ApiError("No Such user is found out"));
-      }
-
-      const valid = await comparePasswords(password, userdetails.password);
-      if (!valid) {
-        return res.status(404).json(new ApiError("Invalid Password"));
+      // One message for "no such user" and "wrong password", so the login
+      // form can't be used to find out who has an account (step 2.6).
+      // Unknown emails still run a bcrypt compare so timing doesn't tell.
+      const valid = await comparePasswords(
+        typeof password === "string" ? password : "",
+        userdetails?.password ?? (await dummyPasswordHash()),
+      );
+      if (!userdetails || !valid) {
+        return res.status(404).json(new ApiError("Invalid email or password"));
       }
 
       const userId: string = userdetails.id;
@@ -337,9 +321,14 @@ export class AuthController {
         .json(new ApiError("Session expired. Please login again.", err));
     };
 
-    // 1. The token itself (verifiyingRefeshToken returns, not throws, errors).
-    const decoded: any = await verifiyingRefeshToken(incomingRefreshToken);
-    if (!decoded || decoded instanceof Error || typeof decoded.id !== "string") {
+    // 1. The token itself (throws on any JWT problem).
+    let decoded: any;
+    try {
+      decoded = await verifiyingRefeshToken(incomingRefreshToken);
+    } catch {
+      return sessionExpired();
+    }
+    if (!decoded || typeof decoded.id !== "string") {
       return sessionExpired();
     }
 

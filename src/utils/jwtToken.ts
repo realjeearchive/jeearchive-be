@@ -19,15 +19,10 @@ function generateAccessToken(payload : jwtPayloadAccessToken){
 }
 
 
-// verify json web token 
-// Note: returns the error instead of throwing (callers check `.id`); 2.6
-// changes that. The auth middleware uses decodeAccessToken below.
-function verifyAccessToken(token: string)  {
-    try {
-        return decodeAccessToken(token);
-    } catch (err: any) {
-        return err;
-    }
+// verify json web token: returns the payload, throws on any JWT problem
+// (step 2.6; it used to return the error object).
+function verifyAccessToken(token: string) {
+    return decodeAccessToken(token);
 }
 
 /**
@@ -61,15 +56,15 @@ export function generateRefershToken(payload : jwtPayloadRefershToken , expireTi
 
 // verifying the refersh token 
 
-export async function verifiyingRefeshToken(token : string){
-    try {
-        const decoded = jwt.verify(token, jwtConfigRefershToken.secret_key, {
-            algorithms: [jwtConfigRefershToken.algorithm],
-        });
-        return decoded;
-    } catch (err: any) {
-        return err;
+// Returns the payload; throws on any JWT problem (step 2.6).
+export async function verifiyingRefeshToken(token : string): Promise<jwt.JwtPayload & Partial<jwtPayloadRefershToken>> {
+    const decoded = jwt.verify(token, jwtConfigRefershToken.secret_key, {
+        algorithms: [jwtConfigRefershToken.algorithm],
+    });
+    if (!decoded || typeof decoded === "string") {
+        throw new jwt.JsonWebTokenError("Invalid token payload");
     }
+    return decoded as jwt.JwtPayload & Partial<jwtPayloadRefershToken>;
 }
 
 
