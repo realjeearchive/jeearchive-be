@@ -6,6 +6,15 @@ import { MAX_ATTEMENTS, WINDOW_SIZE } from "../config/env";
 import { RateLimiter } from "../interfaces/rateLimiterInterface";
 // redisClient import yahan se hata diya gaya hai!
 
+import { requireOwnSite } from "../config/cors";
+import ApiError from "../utils/ApiError";
+
+/** POST refresh must carry X-Requested-With (any value): forces a preflight. */
+const requireAjaxHeader = (req: any, res: any, next: any) =>
+  req.headers["x-requested-with"]
+    ? next()
+    : res.status(400).json(new ApiError("X-Requested-With header is required"));
+
 const router = Router();
 
 const maxAttempts = parseInt(MAX_ATTEMENTS || "3", 10);
@@ -50,7 +59,12 @@ router.post(
   authController.forgotPasswordChange,
 );
 
-router.get("/refershToken", authController.refershToken);
+// Refresh uses the cookie, so refuse requests started by other websites
+// (step 2.2). POST + X-Requested-With is the new form: the custom header
+// forces a CORS preflight, which unknown sites fail. GET stays for the
+// current frontend; remove it once the frontend sends POST.
+router.post("/refershToken", requireOwnSite, requireAjaxHeader, authController.refershToken);
+router.get("/refershToken", requireOwnSite, authController.refershToken);
 
 router.post(
   "/verifyPasswordOTP",
@@ -62,6 +76,7 @@ router.post("/google", googleLoginLimiter.limit, authController.googleLogin);
 
 router.post(
   "/logout" ,
+  requireOwnSite ,
   authMiddleware , 
   authController.logout
 ) 

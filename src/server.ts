@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 import cors from "cors";
+import { corsOptions } from "./config/cors";
 import cookieParser from "cookie-parser";
 import { PORT } from "./config/env";
 import ApiResponse from "./utils/ApiResponse";
@@ -45,16 +46,8 @@ app.use(httpMetricsMiddleware);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cookieParser());
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      callback(null, true);
-    },
-    credentials: true,
-    optionsSuccessStatus: 200,
-  }),
-);
+// Only our own websites may call the API from a browser (step 2.2).
+app.use(cors(corsOptions));
 
 // ==========================================
 // 2. HEALTH CHECK
