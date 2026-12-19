@@ -28,9 +28,9 @@ class UserController {
         }
 
         catch(err : any){
-            return new ApiError(
-                "Error in getting the stage number" ,
-                err 
+            // Used to return the error without answering, so the request hung (2.7).
+            return res.status(500).json(
+                new ApiError("Error in getting the stage number")
             )
         }
     }

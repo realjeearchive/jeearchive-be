@@ -233,11 +233,9 @@ class ChapterWiseController {
       
       console.log(`[Submit] Evaluated Question ${questionId}. Verdict: "${result.verdict}". Parsed as Correct: ${isActuallyCorrect}`);
 
-      console.log(isActuallyCorrect) ; 
       if (isActuallyCorrect) {
         console.log(`[Submit] Marking question as attempted in Redis Bitmap...`);
-        const f = await questionBitmapRegistry.markAttempted(studentId, questionId); 
-        console.log(f) ; 
+        await questionBitmapRegistry.markAttempted(studentId, questionId);
         console.log(`[Submit] Successfully marked in Redis Bitmap.`);
       }
       

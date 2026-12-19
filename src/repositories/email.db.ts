@@ -92,11 +92,11 @@ class Email {
                         data: { isEmailSended: true }
                     });
 
-                    console.log(`✅ Email successfully sent to: ${emailRecord.email}`);
+                    console.log(`✅ Email ${emailRecord.id} sent`);
 
                 } catch (error) {
 
-                    console.error(`❌ Failed to send email to ${emailRecord.email}:`, error);
+                    console.error(`❌ Failed to send email ${emailRecord.id}:`, (error as any)?.message ?? error);
                 }
             });
 

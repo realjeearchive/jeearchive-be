@@ -31,6 +31,16 @@ import { bannerRoutes } from "./routes/banner";
 import { emailRepositories } from "./repositories/email.db";
 import { database } from "./lib/database";
 import { httpMetricsMiddleware, metricsHandler, METRICS_PATH, startMetricsLogger } from "./lib/metrics";
+import { bodyParsers, bodyErrorHandler, securityHeaders } from "./middlewares/security";
+import { assertEncryptionKey } from "./utils/encryption";
+
+// Refuse to start without the response-encryption key (step 2.7).
+try {
+  assertEncryptionKey();
+} catch (err: any) {
+  console.error(`FATAL: ${err.message} Set ENCRYPTION_KEY (32 characters, same as the frontend's NEXT_PUBLIC_ENCRYPTION_KEY).`);
+  process.exit(1);
+}
 
 const app = express();
 export const port = process.env.PORT || PORT || "10000";
@@ -42,9 +52,12 @@ startMetricsLogger("api");
 // Behind Railway's proxy: take the client IP from X-Forwarded-For, so the
 // IP-keyed rate limiting on unauthenticated routes isn't one global bucket.
 app.set("trust proxy", 1);
+app.disable("x-powered-by");
 app.use(httpMetricsMiddleware);
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ limit: "50mb", extended: true }));
+app.use(securityHeaders);
+// 1 MB bodies, except question uploads (50 MB, after the Developer check).
+app.use(bodyParsers);
+app.use(bodyErrorHandler);
 app.use(cookieParser());
 // Only our own websites may call the API from a browser (step 2.2).
 app.use(cors(corsOptions));
@@ -104,6 +117,8 @@ app.use("/api/banner", bannerRoutes);
 
 // --- SEARCH API (For Frontend Autocomplete) ---
 app.use("/api/search", searchRoutes);
+// Oversized uploads on the question routes: clean 413 JSON (step 2.7).
+app.use(bodyErrorHandler);
 
 // ==========================================
 // 4. SERVER STARTUP & PORT BINDING

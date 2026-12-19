@@ -107,7 +107,7 @@ class NotificationController {
 
             // getting all the user 
             const allTheUser = await user.gettingAllUser();
-            console.log(allTheUser);
+            console.log(`[Admin] Queueing email to ${allTheUser.length} users`);
 
             for (let i = 0; i < allTheUser.length; i++) {
                 const message: NotificationMessage = (new NotificationBuilder())

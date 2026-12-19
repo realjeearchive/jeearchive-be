@@ -74,9 +74,7 @@ export class EmailConsumer {
 
           console.log("Worker successfully saved to database.");
         } else {
-          console.error(" Worker DB Storage skipped. Data mismatch:", {
-            to: incomingTo, from: incomingFrom, type: incomingType
-          });
+          console.error(" Worker DB Storage skipped. Data mismatch for type:", incomingType);
         }
       },
     });

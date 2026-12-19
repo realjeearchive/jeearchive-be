@@ -19,7 +19,6 @@ class Chapter {
 
   // ---------------- ADD CHAPTER ----------------
   public addingChapter = async (payload: chapterInform) => {
-    console.log("REPO PAYLOAD:", payload);
     const subjectInformation = await this.db.subjects.findUnique({
       where: {
         name: payload.subject as SubjectName,
