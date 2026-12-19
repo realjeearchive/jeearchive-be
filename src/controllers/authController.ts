@@ -1,3 +1,4 @@
+import { studentIdCache } from "../services/studentIdCache";
 import { database } from "../lib/database";
 import { OTP_EXPIRE_TIME, GOOGLE_CLIENT_ID } from "../config/env";
 import { OAuth2Client } from "google-auth-library";
@@ -24,6 +25,24 @@ import { redisConfig } from "../lib/redis";
 import redisManager from "../lib/redisManager"; // Fixed the import typo here
 import { NotificationMessage } from "../interfaces/notificationInterface";
 import { NotificationBuilder } from "../interfaces/notificationBuilder";
+
+/**
+ * Access-token payload. Student tokens carry `sid` (studentProfile.id) so the
+ * auth middleware needs no DB read (step 1.6). `knownSid` skips the lookup
+ * when the caller just created/upserted the profile.
+ */
+async function accessTokenPayload(
+  u: { id: string; email: string; name: string; type: string },
+  knownSid?: string,
+): Promise<jwtPayloadAccessToken> {
+  const payload: jwtPayloadAccessToken = { id: u.id, email: u.email, name: u.name, type: u.type };
+  if (u.type === "Student") {
+    if (knownSid) studentIdCache.set(u.id, knownSid);
+    const sid = knownSid ?? (await studentIdCache.get(u.id));
+    if (sid) payload.sid = sid;
+  }
+  return payload;
+}
 
 export class AuthController {
   private db: PrismaClient | any;
@@ -104,14 +123,10 @@ export class AuthController {
       const informationOfUser: any = await user.checkingUserPresent(email);
 
       // creating the student right now always
-      await user.creatingStudent(informationOfUser.id);
-      const payload: jwtPayloadAccessToken = {
-        id: informationOfUser.id,
-        email: informationOfUser.email,
-        name: informationOfUser.name,
-        type: informationOfUser.type,
-      };
-      const accessToken: string = generateAccessToken(payload);
+      const studentId = await user.creatingStudent(informationOfUser.id);
+      const accessToken: string = generateAccessToken(
+        await accessTokenPayload(informationOfUser, studentId),
+      );
 
       const refreshToken = generateRefershToken(
         { id: informationOfUser.id },
@@ -167,13 +182,7 @@ export class AuthController {
         return res.status(404).json(new ApiError("User account not found"));
       }
 
-      const payload: jwtPayloadAccessToken = {
-        id: userDetails.id,
-        name: userDetails.name,
-        email: userDetails.email,
-        type: userDetails.type,
-      };
-      const accessToken: string = generateAccessToken(payload);
+      const accessToken: string = generateAccessToken(await accessTokenPayload(userDetails));
 
       return res.status(200).json(
         new ApiResponse("Your Password is Changed, Please Login Again", {
@@ -241,15 +250,6 @@ export class AuthController {
 
       const userId = originalUserId;
 
-      console.log(
-        "DEBUG: passwordChange: req.userId =",
-        req.userId,
-        "req.user =",
-        req.user,
-        "final userId =",
-        userId,
-      );
-
       const userDetails = await user.userDetailsThroughId(userId);
       if (!userDetails) {
         return res
@@ -289,12 +289,7 @@ export class AuthController {
 
       const userId: string = userdetails.id;
 
-      const jwtPayloadAccessToken: jwtPayloadAccessToken = {
-        id: userId,
-        name: userdetails.name,
-        email: userdetails.email,
-        type: userdetails.type,
-      };
+      const jwtPayloadAccessToken = await accessTokenPayload(userdetails);
 
       const jwtPayloadRefershToken: jwtPayloadRefershToken = {
         id: userId,
@@ -339,22 +334,35 @@ export class AuthController {
         .json(new ApiError("Unauthorized. Please login again."));
     }
 
-    try {
-      const decoded = await verifiyingRefeshToken(incomingRefreshToken);
+    const sessionExpired = (err?: any) => {
+      res.clearCookie("refreshToken");
+      return res
+        .status(401)
+        .json(new ApiError("Session expired. Please login again.", err));
+    };
 
-      const userId = decoded.id;
-      const userDetails = await user.userDetailsThroughId(userId);
+    // 1. The token itself (verifiyingRefeshToken returns, not throws, errors).
+    const decoded: any = await verifiyingRefeshToken(incomingRefreshToken);
+    if (!decoded || decoded instanceof Error || typeof decoded.id !== "string") {
+      return sessionExpired();
+    }
+
+    // 2. DB checks. A DB outage is a 503 and keeps the cookie, so the user
+    //    is not logged out by a blip (step 1.6).
+    try {
+      let userDetails: any;
+      try {
+        userDetails = await user.userDetailsThroughId(decoded.id);
+      } catch (err) {
+        if (err instanceof ApiError) return sessionExpired(); // user deleted
+        throw err;
+      }
 
       if (userDetails.refersh_token != incomingRefreshToken) {
         return res.status(401).json(new ApiError("Refresh Token is incorrect"));
       }
 
-      const newAccessToken = generateAccessToken({
-        id: userId,
-        name: userDetails.name,
-        email: userDetails.email,
-        type: userDetails.type,
-      });
+      const newAccessToken = generateAccessToken(await accessTokenPayload(userDetails));
 
       return res.status(200).json(
         new ApiResponse("Access token refreshed", {
@@ -362,10 +370,9 @@ export class AuthController {
         }),
       );
     } catch (err: any) {
-      res.clearCookie("refreshToken");
-      return res
-        .status(401)
-        .json(new ApiError("Session expired. Please login again.", err));
+      console.error("Refresh failed (not a token problem):", err?.message ?? err);
+      res.setHeader("Retry-After", "5");
+      return res.status(503).json(new ApiError("Service temporarily unavailable"));
     }
   };
 
@@ -429,12 +436,7 @@ export class AuthController {
       }
 
       // Generate JWTs
-      const jwtPayload: jwtPayloadAccessToken = {
-        id: informationOfUser.id,
-        email: informationOfUser.email,
-        name: informationOfUser.name,
-        type: informationOfUser.type,
-      };
+      const jwtPayload = await accessTokenPayload(informationOfUser);
 
       const accessToken = generateAccessToken(jwtPayload);
       const refreshToken = generateRefershToken(

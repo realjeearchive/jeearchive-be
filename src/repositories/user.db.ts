@@ -93,7 +93,6 @@ class User {
         throw new Error(`User ID ${user_id} not found`);
       }
 
-      console.log(`👤 User Found: ${exists.email}. Updating password...`);
 
       // 2. Perform Update
       const updated = await this.db.user.update({
@@ -172,11 +171,13 @@ class User {
   async creatingStudent(userId: string) {
     try {
       // Use upsert so re-verifying OTP (e.g. retry) doesn't throw a unique constraint error
-      await this.db.studentProfile.upsert({
+      const profile = await this.db.studentProfile.upsert({
         where: { user_id: userId },
         update: {}, // already exists — nothing to change
         create: { user_id: userId },
+        select: { id: true },
       });
+      return profile.id;
     } catch (err: any) {
       throw err;
     }
