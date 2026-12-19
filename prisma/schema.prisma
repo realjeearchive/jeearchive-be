@@ -697,6 +697,30 @@ model Email {
 // ==========================================
 // 9. USERS'S NOTIFICATIONS 
 // ==========================================
+// Step 3.6: one row per announcement to all students (instead of one
+// userNotifications row per student). Shown to students whose account
+// existed when it was created. Emails are sent slowly by the email worker
+// under a daily cap, so OTP/reset emails keep their Brevo quota.
+model broadcastNotification {
+  id             String            @id @default(uuid())
+  subject        String            @db.VarChar(255)
+  content        String            @db.Text
+  type           NotificationTypes
+  created_at     DateTime          @default(now())
+  createdBy      String?
+  sendEmail      Boolean           @default(true)
+  emailDone      Boolean           @default(false)
+  emailCursor    String?           // id of the last user emailed (users go in id order)
+  emailSent      Int               @default(0)
+  emailFailed    Int               @default(0)
+  emailDay       String?           @db.VarChar(10) // UTC date of emailSentToday
+  emailSentToday Int               @default(0)
+  lockedUntil    DateTime?
+
+  @@index([created_at])
+  @@index([emailDone, created_at])
+}
+
 model userNotifications {
   id            String            @id @default(uuid())
   content       String            @db.Text

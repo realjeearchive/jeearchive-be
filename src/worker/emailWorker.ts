@@ -4,6 +4,8 @@ import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { EmailConsumer } from "../rabbitmq/consumers/email-consumer";
 import { EMAIL_WORKER_PORT } from "../config/env";
 import { emailService } from "../services/brevoService";
+import { broadcastService } from "../services/broadcastService";
+import { metrics } from "../lib/metrics";
 
 const startEmailWorker = async () => {
     try {
@@ -17,6 +19,20 @@ const startEmailWorker = async () => {
         await emailConsumer.start();
         
         console.log("Email Worker is now listening for messages...");
+
+        // Announcement emails (step 3.6): a few per minute, under a daily cap.
+        let sending = false;
+        setInterval(async () => {
+            if (sending) return;
+            sending = true;
+            try {
+                metrics.inc("broadcast.emails.sent", await broadcastService.sendDueEmails(emailService));
+            } catch (err: any) {
+                console.error("Broadcast email round failed:", err?.message ?? err);
+            } finally {
+                sending = false;
+            }
+        }, 60_000);
 
       
         const app = express();

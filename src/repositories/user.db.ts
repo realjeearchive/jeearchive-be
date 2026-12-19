@@ -351,21 +351,6 @@ class User {
 
 
 
-  // getting all the user from the db 
-
-  async gettingAllUser() {
-    try {
-     const data : any = this.db.user.findMany({
-      include : {
-        student_profile : true 
-      }
-     }) ; 
-     return data ; 
-    }
-    catch(err : any) {
-      throw err ;
-    }
-  }
 }
 
 export const user = new User(database);

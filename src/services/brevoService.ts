@@ -22,6 +22,19 @@ const BREVO_ACCOUNTS: BrevoAccount[] = [
 
 const MAX_EMAILS_PER_ACCOUNT = 295; // Brevo free limit is 300/day. Safe margin.
 
+/** Emails per day all configured accounts allow (used by step 3.6's broadcast cap). */
+export const brevoDailyCapacity = () => BREVO_ACCOUNTS.length * MAX_EMAILS_PER_ACCOUNT;
+
+// The counters are per day: before, they only reset on restart, so a
+// long-running worker stopped using every account after 295 emails each.
+let countersDay = new Date().toISOString().slice(0, 10);
+function resetCountersOnNewDay() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today === countersDay) return;
+  countersDay = today;
+  for (const a of BREVO_ACCOUNTS) a.sentCount = 0;
+}
+
 class Brevo implements INotificationService {
   private currentKeyIndex = 0;
 
@@ -45,6 +58,7 @@ class Brevo implements INotificationService {
         "Error  message type is not present"
       )
     }
+    resetCountersOnNewDay();
     let attempts = 0;
     
     // 2. Loop based on the length of our accounts array

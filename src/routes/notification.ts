@@ -8,6 +8,7 @@ const router = Router() ;
 
 router.post('/sendingMailToParticularUser' ,authMiddleware , developerRoleMiddleware ,  notificationController.sendingEmailParticularUser) ;
 router.post('/sendingEmailToAll' , authMiddleware ,developerRoleMiddleware , notificationController.sendingEmailToAllUser) ;
+router.get('/broadcasts', authMiddleware, developerRoleMiddleware, notificationController.listBroadcasts);
 router.post('/sendEmailToSupport' , authMiddleware , notificationController.emailToSupport) ; 
 router.get('/getNotification', authMiddleware , notificationController.getEmailsOfUser ) ; 
 router.get('/gettingAllUserNotifications' , authMiddleware , developerRoleMiddleware , notificationController.gettingEmailFromTheAllTheUser ) ; 

@@ -8,6 +8,7 @@ import ApiError from "../utils/ApiError";
 import ApiResponse from "../utils/ApiResponse";
 import { notificationRepositories } from "../repositories/notifications.db";
 import { encryptPayload } from "../utils/encryption";
+import { broadcastService } from "../services/broadcastService";
 
 
 
@@ -99,86 +100,45 @@ class NotificationController {
         }
     }
 
-    // user contanct details message 
+    // Announcement to all students (step 3.6): stores one broadcast row and
+    // returns 202. The email worker sends the emails under a daily cap.
     public sendingEmailToAllUser = async (req: any, res: any) => {
         try {
-
-            const { subject, content, type } = req.body;
-
-            // getting all the user 
-            const allTheUser = await user.gettingAllUser();
-            console.log(`[Admin] Queueing email to ${allTheUser.length} users`);
-
-            for (let i = 0; i < allTheUser.length; i++) {
-                const message: NotificationMessage = (new NotificationBuilder())
-                    .setToEmail(allTheUser[i].email)
-                    .setSubject(subject)
-                    .setContent(content)
-                    .setType(type)
-                    .setFrom(SendingPerson.Developer)
-                    .setTo(SendingPerson.User)
-                    .setStudentId(allTheUser[i].student_profile.id)
-                    .build();
-
-                await this.emailInstance.send(message);
-                const isValidString = (val: any): val is string =>
-                    typeof val === "string" && val.trim().length > 0;
-
-                // Extract the string values RabbitMQ gave us
-                const incomingTo = message.to as string;
-                const incomingFrom = message.from as string;
-                const incomingType = message.type as string;
-
-                // Verify if those strings actually match your Prisma Enums
-                const isToValid = Object.values(SendingPerson).includes(incomingTo as SendingPerson);
-                const isFromValid = Object.values(SendingPerson).includes(incomingFrom as SendingPerson);
-                const isTypeValid = Object.values(NotificationTypes).includes(incomingType as NotificationTypes);
-
-                // 2. Validate and Save to Database
-                if (
-                    isValidString(message.studentId) &&
-                    isValidString(message.content) &&
-                    isValidString(message.subject) &&
-                    isToValid &&
-                    isFromValid &&
-                    isTypeValid
-                ) {
-                    console.log("Worker Validation passed. Offloading DB write...");
-
-                    // Safely cast the strings back to Enums for Prisma
-                    await notificationRepositories.addingNotifications(
-                        message.studentId,
-                        incomingTo as SendingPerson,
-                        incomingFrom as SendingPerson,
-                        message.content,
-                        message.subject,
-                        new Date(),
-                        ["Email"],
-                        incomingType as NotificationTypes
-                    );
-
-                    console.log("Worker successfully saved to database.");
-                } else {
-                    console.error(" Worker DB Storage skipped. Data mismatch:", {
-                        to: incomingTo, from: incomingFrom, type: incomingType
-                    });
-                }
-
-                
-
+            const { subject, content } = req.body ?? {};
+            const type = req.body?.type ?? NotificationTypes.Announcement;
+            const sendEmail = req.body?.sendEmail !== false;
+            if (typeof subject !== "string" || !subject.trim() || subject.length > 255) {
+                return res.status(400).json(new ApiError("subject is required (max 255 characters)", 400));
+            }
+            if (typeof content !== "string" || !content.trim() || content.length > 100_000) {
+                return res.status(400).json(new ApiError("content is required (max 100,000 characters)", 400));
+            }
+            if (!Object.values(NotificationTypes).includes(type)) {
+                return res.status(400).json(new ApiError("Invalid notification type", 400));
             }
 
-            return res.status(200).json(
+            const broadcast = await broadcastService.create({
+                subject: subject.trim(), content, type, sendEmail, createdBy: req.user,
+            });
+            return res.status(202).json(
                 new ApiResponse(
-                    "Email is Sended To Every One Perfectfully"
-                )
-            )
-
+                    sendEmail
+                        ? "Announcement saved. Emails are sent in the background (see GET /api/notification/broadcasts)."
+                        : "Announcement saved (no email).",
+                    broadcast,
+                ),
+            );
+        } catch (err: any) {
+            return res.status(500).json(new ApiError("Announcement not saved", err));
         }
-        catch (err: any) {
-            return res.status(500).json(
-                "Email is not sended to Everyone", err
-            )
+    }
+
+    // Developer view of announcements and their email progress.
+    public listBroadcasts = async (_req: any, res: any) => {
+        try {
+            return res.status(200).json(new ApiResponse("Announcements", await broadcastService.list()));
+        } catch (err: any) {
+            return res.status(500).json(new ApiError("Error listing announcements", err));
         }
     }
 
@@ -236,7 +196,14 @@ class NotificationController {
     public getEmailsOfUser = async (req: any, res: any) => {
         try {
             const studentId = req.user;
-            const allNotificationsOfUser = await notificationRepositories.gettingAllTheNotificationsForUser(studentId);
+            // Own notifications + announcements to everyone (step 3.6), newest first.
+            const [own, broadcasts] = await Promise.all([
+                notificationRepositories.gettingAllTheNotificationsForUser(studentId),
+                broadcastService.forStudent(studentId),
+            ]);
+            const allNotificationsOfUser = [...own, ...broadcasts].sort(
+                (a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+            );
             return res.status(200).json(
                 new ApiResponse(
                     "User All Notifications",
