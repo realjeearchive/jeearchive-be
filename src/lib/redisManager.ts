@@ -4,6 +4,11 @@ import { REDIS_PORT } from "../config/env";
 import { HashRingService } from "../utils/hashRing";
 import { metrics } from "./metrics";
 
+// Hides the password in redis://user:password@host URLs before logging.
+function redactUrl(url?: string): string {
+  return (url ?? "").replace(/(\/\/[^:/@]*:)[^@]*@/, "$1***@");
+}
+
 class RedisManager {
   // Dual Hash Rings
   public authRing = new HashRingService();
@@ -31,7 +36,7 @@ class RedisManager {
       }
 
       const instance = createClient(clientOptions);
-      const identifier = connectionData.type === 2 ? connectionData.url : `${connectionData.host}:${connectionData.port}`;
+      const identifier = connectionData.type === 2 ? redactUrl(connectionData.url) : `${connectionData.host}:${connectionData.port}`;
 
       instance.on("error", function (err: any) {
         console.error(`Redis Error [${identifier}]:`, err);
@@ -57,9 +62,14 @@ class RedisManager {
     const dynamicOldConfigs = this.authRing.getActiveNodes().filter(c => c.isDynamic);
 
     for (let i = 0; i < configs.length; i++) {
+      const identifier = configs[i].type === 2 ? redactUrl(configs[i].url) : configs[i].host;
+      // Adding the same node twice would open a second connection and skew the ring.
+      if (this.authRing.getConfigByIdentifier(configs[i])) {
+        console.log(`Node already in AUTH Ring, skipping: ${identifier}`);
+        continue;
+      }
       const client = await this.connect(configs[i]);
       this.authRing.addNode(configs[i], client);
-      const identifier = configs[i].type === 2 ? configs[i].url : configs[i].host;
       console.log(`Added node to AUTH Ring: ${identifier}`);
       metrics.registerRedis(`ring:auth:${this.authRing.getActiveNodes().length}`, client as any);
     }
@@ -74,9 +84,14 @@ class RedisManager {
     const dynamicOldConfigs = this.dashboardRing.getActiveNodes().filter(c => c.isDynamic);
 
     for (let i = 0; i < configs.length; i++) {
+      const identifier = configs[i].type === 2 ? redactUrl(configs[i].url) : configs[i].host;
+      // Adding the same node twice would open a second connection and skew the ring.
+      if (this.dashboardRing.getConfigByIdentifier(configs[i])) {
+        console.log(`Node already in DASHBOARD Ring, skipping: ${identifier}`);
+        continue;
+      }
       const client = await this.connect(configs[i]);
       this.dashboardRing.addNode(configs[i], client);
-      const identifier = configs[i].type === 2 ? configs[i].url : configs[i].host;
       console.log(`Added node to DASHBOARD Ring: ${identifier}`);
       metrics.registerRedis(`ring:dashboard:${this.dashboardRing.getActiveNodes().length}`, client as any);
     }
@@ -113,7 +128,7 @@ class RedisManager {
           }
         }
       } catch (err: any) {
-        const identifier = oldConfig.type === 2 ? oldConfig.url : `${oldConfig.host}:${oldConfig.port}`;
+        const identifier = oldConfig.type === 2 ? redactUrl(oldConfig.url) : `${oldConfig.host}:${oldConfig.port}`;
         console.error(`Error migrating keys from ${identifier}:`, err);
       }
     }

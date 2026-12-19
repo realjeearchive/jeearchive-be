@@ -20,8 +20,8 @@ import { emailRoutes } from "./routes/email";
 import { analyticsRoutes } from "./routes/analytics";
 import { questionBitmapRegistry } from "./services/uniqueCountService";
 import { adminRedisRoutes } from "./routes/redis";
-import redisManager from "./lib/redisManager";
-import { REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD } from "./config/env";
+import { ensureRedisRings, isRingReady, ringStatus } from "./lib/redisBootstrap";
+import { questionBitMapRedisclient, questionRedisclient } from "./lib/redis";
 import { chapterWiseRoutes } from "./routes/chapterWise";
 import { userRoutes } from "./routes/user";
 import { bookMarkedRoutes } from "./routes/bookMarked";
@@ -59,8 +59,32 @@ app.use(
 // ==========================================
 // 2. HEALTH CHECK
 // ==========================================
+// Liveness: the process is up. Always 200 so the platform never restarts
+// a healthy process just because a dependency is slow.
 app.use("/health", function (req: Request, res: Response) {
   res.status(200).json(new ApiResponse("Server is running good", "ok"));
+});
+
+// Readiness: 503 until the dependencies that logins and autosaves need are
+// connected. Point the platform's deploy health check here, so a new deploy
+// only gets traffic once Redis + RabbitMQ are up.
+app.get("/ready", function (req: Request, res: Response) {
+  const checks = {
+    authRedis: isRingReady("auth"),
+    dashboardRedis: isRingReady("dashboard"),
+    rabbitmq: rabbitMQClient.isConnected(),
+  };
+  const ready = Object.values(checks).every(Boolean);
+  res.status(ready ? 200 : 503).json({
+    ready,
+    checks,
+    info: {
+      authRing: ringStatus("auth"),
+      dashboardRing: ringStatus("dashboard"),
+      bitmapRedis: questionBitMapRedisclient.isReady,
+      questionsRedis: questionRedisclient.isReady,
+    },
+  });
 });
 
 // Baseline metrics (step 0.2). Off unless METRICS_TOKEN is set.
@@ -121,6 +145,13 @@ app.listen(Number(port), "0.0.0.0", () => {
 });
 
 const initializeServices = async () => {
+  // Redis rings first and independently: OTP, streaks, caches and rate limits
+  // depend on them, and the RabbitMQ connect below can block for minutes while
+  // it retries. Keeps retrying (backoff up to 30 s) until Redis is reachable.
+  ensureRedisRings(["auth", "dashboard"]).catch((err) =>
+    console.error("[redis] Ring bootstrap stopped:", err?.message ?? err),
+  );
+
   try {
     console.log("Connecting to RabbitMQ...");
     await rabbitMQClient.connect();

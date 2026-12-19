@@ -4,7 +4,7 @@ import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 
 import { STUDENT_TEST_ANALYTICS_WORKER_PORT, REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD } from "../config/env";
 import { StudentTestAnanlyticsConsumer } from "../rabbitmq/consumers/studentTestAnalytics-consumer";
-import redisManager from "../lib/redisManager";
+import { ensureRedisRings } from "../lib/redisBootstrap";
 
 const studentTestAnalyticsWorker = async () => {
     try {
@@ -13,14 +13,8 @@ const studentTestAnalyticsWorker = async () => {
         rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
 
-        if (REDIS_HOST) {
-            await redisManager.addDashboardInstances([
-                { type: 2, url: REDIS_HOST as string, email: '' } as any
-            ]);
-            await redisManager.addAuthInstances([
-                { type: 2, url: REDIS_HOST as string, email: '' } as any
-            ]);
-        }
+        // Throws after 5 failed attempts; the catch below exits so the platform restarts us.
+        await ensureRedisRings(["auth", "dashboard"], { maxAttempts: 5 });
 
         // 2. Start the Consumer
         const studentTestAnalytics = new StudentTestAnanlyticsConsumer(rabbitMQClient);

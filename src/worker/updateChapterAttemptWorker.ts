@@ -2,7 +2,7 @@ import express from "express";
 import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { UpdateChapterAttemptConsumer } from "../rabbitmq/consumers/updateChapterAttempt-consumer";
-import redisManager from "../lib/redisManager";
+import { ensureRedisRings } from "../lib/redisBootstrap";
 import { REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD } from "../config/env";
 
 const startUpdateChapterWorker = async () => {
@@ -13,11 +13,8 @@ const startUpdateChapterWorker = async () => {
     await rabbitMQClient.connect();
 
     // Initialise the Dashboard Redis ring so cacheService works in this worker process
-    if (REDIS_HOST) {
-      await redisManager.addDashboardInstances([
-        { type: 2, url: REDIS_HOST as string, email: '' } as any
-      ]);
-    }
+    // Throws after 5 failed attempts; the catch below exits so the platform restarts us.
+    await ensureRedisRings(["dashboard"], { maxAttempts: 5 });
 
     const updateConsumer = new UpdateChapterAttemptConsumer(rabbitMQClient);
     await updateConsumer.start();

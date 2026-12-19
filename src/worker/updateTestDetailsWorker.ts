@@ -3,7 +3,7 @@ import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { UpdateTestDetailsConsumer } from "../rabbitmq/consumers/updateTestDetails-consumer";
 import { UPDATE_WORKER_PORT } from "../config/env"; 
-import redisManager from "../lib/redisManager";
+import { ensureRedisRings } from "../lib/redisBootstrap";
 import { REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD } from "../config/env";
 
 const startUpdateWorker = async () => {
@@ -13,14 +13,8 @@ const startUpdateWorker = async () => {
         rabbitMQClient.setExitOnFailure(true);
         await rabbitMQClient.connect();
 
-        if (REDIS_HOST) {
-            await redisManager.addDashboardInstances([
-                { type: 2, url: REDIS_HOST as string, email: '' } as any
-            ]);
-            await redisManager.addAuthInstances([
-                { type: 2, url: REDIS_HOST as string, email: '' } as any
-            ]);
-        }
+        // Throws after 5 failed attempts; the catch below exits so the platform restarts us.
+        await ensureRedisRings(["auth", "dashboard"], { maxAttempts: 5 });
 
       
         const updateConsumer = new UpdateTestDetailsConsumer(rabbitMQClient);
