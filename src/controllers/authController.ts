@@ -1,4 +1,5 @@
 import { studentIdCache } from "../services/studentIdCache";
+import { IssuedToken, refreshSessionService } from "../services/refreshSessionService";
 import { database } from "../lib/database";
 import { OTP_EXPIRE_TIME, GOOGLE_CLIENT_ID } from "../config/env";
 import { OAuth2Client } from "google-auth-library";
@@ -7,17 +8,13 @@ import { NotificationTypes, PrismaClient } from "@prisma/client";
 import { emailProducer } from "../rabbitmq/producers/email-producer";
 import { user } from "../repositories/user.db";
 
-import {
-  jwtPayloadAccessToken,
-  jwtPayloadRefershToken,
-} from "../types/jwt.types";
+import { jwtPayloadAccessToken } from "../types/jwt.types";
 import { userDetails, userSignInputDetails } from "../types/user.types";
 import ApiError from "../utils/ApiError";
 import ApiResponse from "../utils/ApiResponse";
 import { random6digitnumber } from "../utils/generateOtp";
 import {
   generateAccessToken,
-  generateRefershToken,
   verifiyingRefeshToken,
 } from "../utils/jwtToken";
 import { comparePasswords, hashPassword } from "../utils/password";
@@ -25,6 +22,25 @@ import { redisConfig } from "../lib/redis";
 import redisManager from "../lib/redisManager"; // Fixed the import typo here
 import { NotificationMessage } from "../interfaces/notificationInterface";
 import { NotificationBuilder } from "../interfaces/notificationBuilder";
+
+// Refresh cookie lives exactly as long as its token (step 1.7).
+function refreshCookieOptions() {
+  const isProduction = process.env.NODE_ENV === "production";
+  return {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: (isProduction ? "none" : "lax") as "none" | "lax",
+    path: "/",
+  };
+}
+
+function setRefreshCookie(res: any, issued: IssuedToken) {
+  res.cookie("refreshToken", issued.token, { ...refreshCookieOptions(), maxAge: issued.maxAgeMs });
+}
+
+function clearRefreshCookie(res: any) {
+  res.clearCookie("refreshToken", refreshCookieOptions());
+}
 
 /**
  * Access-token payload. Student tokens carry `sid` (studentProfile.id) so the
@@ -128,20 +144,10 @@ export class AuthController {
         await accessTokenPayload(informationOfUser, studentId),
       );
 
-      const refreshToken = generateRefershToken(
-        { id: informationOfUser.id },
-        "1d",
+      setRefreshCookie(
+        res,
+        await refreshSessionService.issue(informationOfUser.id, false, req.headers?.["user-agent"]),
       );
-      await user.updateRefershToken(email, refreshToken);
-
-      const isProduction = process.env.NODE_ENV === "production";
-      res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: isProduction ? "none" : "lax",
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-        path: "/",
-      });
 
       return res.status(200).json(
         new ApiResponse("Account verified and logged in successfully", {
@@ -259,6 +265,9 @@ export class AuthController {
 
       const hashedPassword: string = await hashPassword(password);
       await user.updatePassword(userId, hashedPassword);
+      // A new password logs out every device (someone may know the old one).
+      await refreshSessionService.revokeAll(userId);
+      clearRefreshCookie(res);
 
       return res
         .status(200)
@@ -291,27 +300,12 @@ export class AuthController {
 
       const jwtPayloadAccessToken = await accessTokenPayload(userdetails);
 
-      const jwtPayloadRefershToken: jwtPayloadRefershToken = {
-        id: userId,
-      };
-
       const accessToken: string = generateAccessToken(jwtPayloadAccessToken);
-      var refreshToken;
-      if (remberMe) {
-        refreshToken = generateRefershToken(jwtPayloadRefershToken, "30d");
-      } else {
-        refreshToken = generateRefershToken(jwtPayloadRefershToken, "1d");
-      }
-
-      await user.updateRefershToken(email, refreshToken);
-      const isProduction = process.env.NODE_ENV === "production";
-      res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: isProduction ? "none" : "lax",
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-        path: "/",
-      });
+      // Cookie and token now expire together: 30 days with "remember me", else 7.
+      setRefreshCookie(
+        res,
+        await refreshSessionService.issue(userId, !!remberMe, req.headers?.["user-agent"]),
+      );
       return res.status(200).json(
         new ApiResponse("User is found, and successfully logged in", {
           accessToken: accessToken,
@@ -335,7 +329,7 @@ export class AuthController {
     }
 
     const sessionExpired = (err?: any) => {
-      res.clearCookie("refreshToken");
+      clearRefreshCookie(res);
       return res
         .status(401)
         .json(new ApiError("Session expired. Please login again.", err));
@@ -347,20 +341,25 @@ export class AuthController {
       return sessionExpired();
     }
 
-    // 2. DB checks. A DB outage is a 503 and keeps the cookie, so the user
-    //    is not logged out by a blip (step 1.6).
+    // 2. Rotate the device's session (step 1.7). A DB outage is a 503 and
+    //    keeps the cookie, so a blip doesn't log anyone out (step 1.6).
     try {
+      const result = await refreshSessionService.rotate(incomingRefreshToken, req.headers?.["user-agent"]);
+      if (result.kind === "invalid" || result.userId !== decoded.id) {
+        return sessionExpired();
+      }
+
       let userDetails: any;
       try {
-        userDetails = await user.userDetailsThroughId(decoded.id);
+        userDetails = await user.userDetailsThroughId(result.userId);
       } catch (err) {
         if (err instanceof ApiError) return sessionExpired(); // user deleted
         throw err;
       }
 
-      if (userDetails.refersh_token != incomingRefreshToken) {
-        return res.status(401).json(new ApiError("Refresh Token is incorrect"));
-      }
+      // "raced": another tab rotated this token a moment ago and the browser
+      // already holds the new cookie, so only the access token is returned.
+      if (result.kind === "rotated") setRefreshCookie(res, result.next);
 
       const newAccessToken = generateAccessToken(await accessTokenPayload(userDetails));
 
@@ -439,21 +438,10 @@ export class AuthController {
       const jwtPayload = await accessTokenPayload(informationOfUser);
 
       const accessToken = generateAccessToken(jwtPayload);
-      const refreshToken = generateRefershToken(
-        { id: informationOfUser.id },
-        "1d"
+      setRefreshCookie(
+        res,
+        await refreshSessionService.issue(informationOfUser.id, true, req.headers?.["user-agent"]),
       );
-
-      await user.updateRefershToken(email, refreshToken);
-
-      const isProduction = process.env.NODE_ENV === "production";
-      res.cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: isProduction ? "none" : "lax",
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-        path: "/",
-      });
 
       return res.status(200).json(
         new ApiResponse("Logged in successfully with Google", {
@@ -471,36 +459,13 @@ export class AuthController {
       const incomingRefreshToken =
         req.cookies?.refreshToken || req.body?.refreshToken;
 
-      // 1. If a token exists, find the user and remove it from the database
+      // 1. Revoke this device's session only; other devices stay logged in.
       if (incomingRefreshToken) {
-        try {
-          const decoded = await verifiyingRefeshToken(incomingRefreshToken);
-
-          if (decoded && decoded.id) {
-            const userDetails = await user.userDetailsThroughId(decoded.id);
-
-            if (userDetails) {
-              // Pass null or an empty string depending on your Prisma schema requirements
-              await user.updateRefershToken(userDetails.email, ""); 
-            }
-          }
-        } catch (tokenError) {
-          // If the token is already expired or invalid, we can safely ignore the error
-          // and proceed to clean the client's cookies anyway.
-          console.log("Token invalid/expired during logout process.");
-        }
+        await refreshSessionService.revoke(incomingRefreshToken);
       }
 
       // 2. Clear the cookie from the browser
-      // CRITICAL: The options passed to clearCookie must exactly match the options 
-      // used when the cookie was originally set in the login method (except for maxAge).
-      const isProduction = process.env.NODE_ENV === "production";
-      res.clearCookie("refreshToken", {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: isProduction ? "none" : "lax",
-        path: "/",
-      });
+      clearRefreshCookie(res);
 
       // 3. Return a successful response
       return res

@@ -62,21 +62,6 @@ class User {
   }
 
   // updating the access token in the table
-  async updateRefershToken(email: string, refersh_token: string) {
-    try {
-      await this.db.user.update({
-        where: {
-          email: email,
-        },
-        data: {
-          refersh_token: refersh_token,
-        },
-      });
-    } catch (err: any) {
-      throw err;
-    }
-  }
-
   // updating the password in the table using the userid
   // src/repositories/user.db.ts
 

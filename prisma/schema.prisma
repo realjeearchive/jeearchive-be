@@ -154,11 +154,33 @@ model user {
   email           String          @unique
   type            UserType        @default(Student)
   password        String          @unique
+  // Legacy single refresh token (before step 1.7). Still accepted once and
+  // migrated to refreshSession; drop after the 30-day grace period.
   refersh_token   String?         @unique @db.VarChar(512)
   lastVisited     DateTime        @default(now())
   created_at      DateTime        @default(now())
   is_verified     Boolean         @default(false)
   student_profile studentProfile?
+  refreshSessions refreshSession[]
+}
+
+// One row per logged-in device (step 1.7). Only a SHA-256 hash of the
+// refresh token is stored. Rotated on every refresh: the old row is revoked
+// and points to its replacement.
+model refreshSession {
+  id          String    @id @default(uuid())
+  userId      String
+  tokenHash   String    @unique @db.Char(64)
+  remember    Boolean   @default(false)
+  userAgent   String?   @db.VarChar(255)
+  created_at  DateTime  @default(now())
+  expires_at  DateTime
+  revoked_at  DateTime?
+  replaced_by String?
+
+  user user @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model studentProfile {
