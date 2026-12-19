@@ -21,7 +21,6 @@ router.get("/:chapterName/info", authMiddleware, getChapterWiseQuestionLimiter.l
 router.get("/questions/:questionId/attempts", authMiddleware, getAttemptsChapterWiseQuestionLimiter.limit ,  chapterWiseController.getQuestionAttemptsHistory);
 
 
-router.put("/questions/:questionId/update", authMiddleware, chapterWiseController.updateTimeSpentStatus);
 
 
 router.post("/questions/:questionId/submit", authMiddleware, submitChapterWiseQuestionLimiter.limit ,  chapterWiseController.submitImmediateEvaluate);

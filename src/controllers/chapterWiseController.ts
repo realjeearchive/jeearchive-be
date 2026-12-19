@@ -7,7 +7,6 @@ import { questionBitmapRegistry } from "../services/uniqueCountService";
 import ApiError from "../utils/ApiError";
 import ApiResponse from "../utils/ApiResponse";
 import { chapterWiseCacheService } from "../services/chapterWiseCacheService";
-import { updateChapterAttemptProducer } from "../rabbitmq/producers/updateChapterAttempt-producer";
 import { submitChapterAttemptProducer } from "../rabbitmq/producers/submitChapterAttempt-producer";
 import { practiceDbIntervalMs } from "../services/chapterWiseCacheService";
 import { randomUUID } from "crypto";
@@ -157,51 +156,6 @@ class ChapterWiseController {
       return res
         .status(500)
         .json(new ApiError("Error fetching question history", err as any));
-    }
-  };
-
-  public updateTimeSpentStatus = async (req: any, res: any) => {
-    try {
-      const { questionId } = req.params;
-      const userId = req.user;
-      const { status, timeSpent, userAnswer, userAnswerRaw, numericAnswer, selectedOptionIds } = req.body;
-
-      let formattedAnswer: string[] = [];
-      if (numericAnswer !== null && numericAnswer !== undefined && numericAnswer !== "") {
-        formattedAnswer.push(String(numericAnswer));
-      } else if (Array.isArray(selectedOptionIds) && selectedOptionIds.length > 0) {
-        formattedAnswer = selectedOptionIds.map(String);
-      } else if (userAnswer !== null && userAnswer !== undefined) {
-        formattedAnswer = Array.isArray(userAnswer) ? userAnswer.map(String) : [String(userAnswer)];
-      } else if (userAnswerRaw !== null && userAnswerRaw !== undefined) {
-        formattedAnswer = Array.isArray(userAnswerRaw) ? userAnswerRaw.map(String) : [String(userAnswerRaw)];
-      }
-
-      const payload = {
-        studentId: userId,
-        questionId,
-        status: status || AttemptStatus.notAnswered,
-        timeSpent: timeSpent || 0,
-        userAnswer: formattedAnswer,
-      };
-
-      await chapterWiseCacheService.upsertAttemptData(
-        userId,
-        questionId,
-        payload,
-      );
-
-      await updateChapterAttemptProducer.updateAttemptData(payload);
-
-      return res
-        .status(200)
-        .json(
-          new ApiResponse("Question progress updated continuously",encryptPayload( payload)),
-        );
-    } catch (err: any) {
-      return res
-        .status(500)
-        .json(new ApiError("Error updating progress continuously", err as any));
     }
   };
 

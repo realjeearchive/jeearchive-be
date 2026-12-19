@@ -218,7 +218,7 @@ sequenceDiagram
 
 ### 6. Message Queues & Background Workers
 Heavy tasks are offloaded to **RabbitMQ**.
-- **Queues Utilized**: `email_queue`, `emailAdding_queue`, `streak_update_queue`, `studentTestAnalytics_queue`, `submitChapterAttempt_queue`, `testEvalution_queue`, `updateChapterAttempt_queue`, `updateTestDetails_queue`.
+- **Queues Utilized**: `email_queue`, `emailAdding_queue`, `streak_update_queue`, `submitChapterAttempt_queue`, `testEvalution_queue`, `updateTestDetails_queue`.
 - **Producers**: The API services publish messages to specific exchanges.
 - **Consumers (Workers)**: Over **7 independent worker processes** are running concurrently on different **Render** services. They consume these messages to perform heavy lifting asynchronously (e.g., parsing 100+ questions for test evaluation).
 

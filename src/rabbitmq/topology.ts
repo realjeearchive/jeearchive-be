@@ -36,8 +36,6 @@ export const ROUTING_KEYS = {
   updateTestDetails: "UpdateTestDetails.update.it",
   testEvaluation: "TestEvaluation.it",
   submitChapterAttempt: "SubmitChapterAttempt.submit.it",
-  updateChapterAttempt: "UpdateChapterAttempt.update.it",
-  studentTestAnalytics: "studentAnalytics.update.it",
   streakUpdate: "streak.update",
   streakReset: "streak.reset",
   email: "email.send",
@@ -48,8 +46,8 @@ export const WORK_QUEUES: Record<string, string[]> = {
   updateTestDetails_queue: [ROUTING_KEYS.updateTestDetails],
   testEvalution_queue: [ROUTING_KEYS.testEvaluation],
   submitChapterAttempt_queue: [ROUTING_KEYS.submitChapterAttempt],
-  updateChapterAttempt_queue: [ROUTING_KEYS.updateChapterAttempt],
-  studentTestAnalytics_queue: [ROUTING_KEYS.studentTestAnalytics],
+  // Two unused queues (practice heartbeat, student analytics) were removed in
+  // step 3.5: nothing published to them. Delete them on the broker if present.
   streak_update_queue: [ROUTING_KEYS.streakUpdate, ROUTING_KEYS.streakReset],
   email_queue: [ROUTING_KEYS.email],
   emailAdding_queue: [ROUTING_KEYS.emailAdding],

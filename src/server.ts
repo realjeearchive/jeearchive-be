@@ -28,7 +28,6 @@ import { userRoutes } from "./routes/user";
 import { bookMarkedRoutes } from "./routes/bookMarked";
 import { notificationRoutes } from "./routes/notification";
 import { bannerRoutes } from "./routes/banner";
-import { emailRepositories } from "./repositories/email.db";
 import { database } from "./lib/database";
 import { httpMetricsMiddleware, metricsHandler, METRICS_PATH, startMetricsLogger } from "./lib/metrics";
 import { bodyParsers, bodyErrorHandler, securityHeaders } from "./middlewares/security";
@@ -149,8 +148,6 @@ const initializeServices = async () => {
     console.log("Connected With Database Successfully...");
 
     
-    console.log("Initializing Email Repositories...");
-    await emailRepositories.sendingEmail();
 
     console.log(`   - Search Engine: Ready`);
     console.log(`   - Streak Cron:   Active (00:05 AM)`);

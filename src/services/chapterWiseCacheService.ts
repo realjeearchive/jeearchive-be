@@ -186,15 +186,6 @@ class ChapterWiseCacheService {
     return (await this.client(userId).sCard(keys(userId).set)) > 0;
   }
 
-  /** Heartbeat route only (never called by the frontend; removed in step 3.5). Old format. */
-  public async upsertAttemptData(userId: string, questionId: string, data: CachedAttemptData) {
-    const k = keys(userId);
-    await this.client(userId).sAdd(k.legacySet, questionId);
-    const arr: CachedAttemptData[] = (await cacheService.getCache(k.legacy(questionId))) || [];
-    arr.push({ ...data, timestamp: Date.now() });
-    await cacheService.setCache(k.legacy(questionId), arr);
-  }
-
   /** Pre-3.4 messages: drop that question's old-format key, as the old worker did. */
   public async deleteAttemptData(userId: string, questionId: string) {
     const k = keys(userId);
