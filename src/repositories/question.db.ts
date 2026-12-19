@@ -359,6 +359,7 @@ class Question {
     paperId?: string,
     questionId?: string,
     subject?: SubjectName,
+    page?: { skip: number; take: number },
   ) {
     try {
       const whereQuery: any = {};
@@ -394,7 +395,9 @@ class Question {
             },
           },
         },
-        orderBy: { papers: { year: "desc" } },
+        // id as tie-breaker so pages don't overlap (step 4.4)
+        orderBy: [{ papers: { year: "desc" } }, { id: "asc" }],
+        ...(page ? { skip: page.skip, take: page.take } : {}),
       });
 
       const processedQuestions = questionsRaw.map((q) =>

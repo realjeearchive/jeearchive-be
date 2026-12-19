@@ -27,6 +27,9 @@ class Subject {
                name: name
             }
          })
+         // Its questions are deleted with it (cascade): refresh the caches (4.1/4.4).
+         const { questionMetaCache } = await import("../services/questionMetaCache");
+         await questionMetaCache.invalidate();
       }
       catch (err) {
          throw err;

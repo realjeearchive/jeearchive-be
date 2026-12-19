@@ -42,6 +42,8 @@ export const corsOptions: CorsOptions = {
   // remember the answer for 2 h (Chrome's maximum) instead of 5 s: far
   // fewer requests hitting the server.
   maxAge: 7200,
+  // Lets the website read "is there a next page" on GET /question/get (step 4.4).
+  exposedHeaders: ["X-Has-More"],
 };
 
 /**

@@ -29,6 +29,14 @@ class Exam {
                 name : name 
             }
            })
+           // Its papers and questions are deleted with it (cascade): refresh
+           // the caches (4.1/4.4), and forget the cached exam id.
+           const { questionMetaCache } = await import("../services/questionMetaCache");
+           const { paperListCache } = await import("../services/paperListCache");
+           const { redisConfig, questionRedisclient } = await import("../lib/redis");
+           await questionMetaCache.invalidate();
+           await paperListCache.invalidate();
+           await questionRedisclient.del(redisConfig.getRedisExamId(name)).catch(() => {});
         }
         catch(err){
             throw err ; 

@@ -7,6 +7,7 @@ import { questionParameters } from "../types/questions.types";
 import { questionService } from "../services/questionService";
 import { paper } from "../repositories/paper.db";
 import { encryptPayload } from "../utils/encryption";
+import { questionListCache, QUESTION_PAGE_DEFAULT, QUESTION_PAGE_MAX } from "../services/questionListCache";
 
 export class QuestionController {
   constructor() {}
@@ -84,13 +85,27 @@ export class QuestionController {
           .json(new ApiError("Invalid Subject Name provided"));
       }
 
-      const questionsList = await question.gettingQuestion(
-        year,
-        chapterId,
-        paperId,
-        questionId,
-        subject
+      // Step 4.4: this used to return EVERY question with solutions when no
+      // filter was given. Now at least one filter is required, results come
+      // in pages (?page=1&limit=100, max 200), and each page is cached.
+      if (!year && !chapterId && !paperId && !questionId && !subject) {
+        return res
+          .status(400)
+          .json(new ApiError("Give at least one filter: paperId, chapterId, questionId, subject or year"));
+      }
+      const pageNo = Math.max(1, Math.floor(Number(req.query.page) || 1));
+      const limit = Math.min(QUESTION_PAGE_MAX, Math.max(1, Math.floor(Number(req.query.limit) || QUESTION_PAGE_DEFAULT)));
+
+      const rows = await questionListCache.get(
+        { year, chapterId, paperId, questionId, subject, page: pageNo, limit },
+        () =>
+          question.gettingQuestion(year, chapterId, paperId, questionId, subject, {
+            skip: (pageNo - 1) * limit,
+            take: limit + 1, // one extra tells us if there is a next page
+          }),
       );
+      const questionsList = rows.slice(0, limit);
+      res.setHeader("X-Has-More", rows.length > limit ? "true" : "false");
 
       return res
         .status(200)

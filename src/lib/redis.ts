@@ -103,7 +103,9 @@ class RedisConfig {
   }
 
   getRedisPapersList(year: number, examName?: string) {
-    return `papers:list:${year}:${examName || 'all'}`;
+    // v2 (step 4.4): the old keys had a 7-day TTL and were never cleared;
+    // a new name means they are ignored and simply expire.
+    return `papers:list:v2:${year}:${examName || 'all'}`;
   }
    
   getRedisExamList() {

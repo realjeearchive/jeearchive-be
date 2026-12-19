@@ -1,4 +1,5 @@
 import { updatingTestDetailsProducer } from "../rabbitmq/producers/updateTestDetails-producer";
+import { paperListCache } from "../services/paperListCache";
 import { testStatus, displayStatus } from "../repositories/testStatus.db";
 import { updatingDetails } from "../types/testStatus.types";
 import ApiError from "../utils/ApiError";
@@ -14,7 +15,6 @@ import { submittedReportCache } from "../services/submittedReportCache";
 import { metrics } from "../lib/metrics";
 import { autosaveStore, autosaveDbIntervalMs } from "../services/autosaveStore";
 import { reportCache } from "../services/reportCache";
-import { paper } from "../repositories/paper.db";
 import { encryptPayload } from "../utils/encryption";
 class TestController {
   constructor() {}
@@ -361,7 +361,8 @@ class TestController {
       }
 
       // ── Step 1: Get all papers for this exam + year ──────────────
-      const papers = (await paper.gettingPaperInformation(
+      // Step 4.4: same cache as GET /paper/get (was a DB query every time).
+      const papers = (await paperListCache.get(
         parsedYear,
         examName as ExamName,
       )) as any[];

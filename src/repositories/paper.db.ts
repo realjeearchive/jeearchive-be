@@ -1,4 +1,5 @@
 import { ExamName, papers, PrismaClient, questionType } from "@prisma/client";
+import { paperListCache } from "../services/paperListCache";
 import { database } from "../lib/database";
 
 import { markingSchemePayload, paperDetails, questionDetails } from "../types/paper.types";
@@ -31,6 +32,7 @@ class Paper {
         },
       });
 
+      await paperListCache.invalidate(); // step 4.4
       return newPaper.id;
     } catch (err) {
       throw err;
@@ -46,6 +48,7 @@ class Paper {
         },
       });
       await questionMetaCache.invalidate(); // step 4.1
+      await paperListCache.invalidate(); // step 4.4
     } catch (err) {
       throw err;
     }
@@ -122,6 +125,7 @@ class Paper {
 
      
       await this.db.$transaction(transactions);
+      await paperListCache.invalidate(); // step 4.4: totals changed
     } catch (err) {
       throw err;
     }
