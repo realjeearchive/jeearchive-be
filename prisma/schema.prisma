@@ -369,7 +369,11 @@ model testStatus {
   testQuestionStatus testQuestionAttemptStatus[]
   summary            TestAttemptSummary?
 
-  @@unique([paperId, created_at])
+  // Per student (step 7.1): (paperId, created_at) alone made two students
+  // who start the same paper in the same millisecond collide (500 on start).
+  // Also serves "attempts of this paper, newest first".
+  @@unique([studentId, paperId, created_at])
+  @@index([paperId]) // the paperId foreign key needs an index of its own now
   @@index([status, updated_at])
 }
 
