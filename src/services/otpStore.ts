@@ -61,7 +61,9 @@ export const otpStore = {
       await redis.del(tKey);
       return { ok: false, reason: "expired", triesLeft: 0 };
     }
-    if (Number(tries) === 1 && Number(ttl) > 0) await redis.expire(tKey, Number(ttl));
+    // Every time, not only on the first try (step 5.1): if that one EXPIRE
+    // was lost, the counter used to live forever.
+    if (Number(ttl) > 0) await redis.expire(tKey, Number(ttl));
 
     if (Number(tries) > OTP_MAX_TRIES) {
       await redis.del([key, tKey]);

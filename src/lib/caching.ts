@@ -19,10 +19,14 @@ class CacheService {
     return redisManager.getDashboardRedis(userId);
   }
 
-  async setCache(key: string, data: any): Promise<void> {
+  /** Step 5.1: a TTL is required, so nothing written here can live forever. */
+  async setCache(key: string, data: any, ttlSeconds: number): Promise<void> {
+    if (!Number.isInteger(ttlSeconds) || ttlSeconds <= 0) {
+      throw new Error(`setCache("${key}"): ttlSeconds must be a positive whole number`);
+    }
     try {
       const client = this.getClientForKey(key);
-      await client.set(key, JSON.stringify(data));
+      await client.setEx(key, ttlSeconds, JSON.stringify(data));
       console.log(`Cache SET - key: "${key}"`);
     } catch (err: any) {
       console.error(`Cache SET failed - key: "${key}":`, err.message);

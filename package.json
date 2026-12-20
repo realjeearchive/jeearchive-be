@@ -31,7 +31,8 @@
     "script:upsert-chapters": "npx ts-node src/scripts/upsertChapters.ts",
     "script:map-questions": "npx ts-node src/scripts/mapQuestionsToChapters.ts",
     "script:redrive-dlq": "npx ts-node src/scripts/redriveDlq.ts",
-    "script:developers": "npx ts-node src/scripts/developers.ts"
+    "script:developers": "npx ts-node src/scripts/developers.ts",
+    "script:redis-ttl-cleanup": "npx ts-node src/scripts/redisTtlCleanup.ts"
   },
   "dependencies": {
     "@prisma/client": "~7.1.0",

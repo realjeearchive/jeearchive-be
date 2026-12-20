@@ -6,7 +6,7 @@ import {
   gettingPayload,
 } from "../types/chapter.types";
 import ApiError from "../utils/ApiError";
-import { questionRedisclient, redisConfig } from "../lib/redis";
+import { questionRedisclient, redisConfig, REDIS_CACHE_EXPIRATION } from "../lib/redis";
 import { RedisClientType } from "redis";
 import { questionMetaCache } from "../services/questionMetaCache";
 
@@ -164,7 +164,7 @@ class Chapter {
       throw new ApiError(`Chapter "${chapterName}" not found. Check the exact chapter name stored in the database.`);
     }
     
-    await this.redisClient.set(keyOfRedisOfChapter , JSON.stringify(chapterData) ) ; 
+    await this.redisClient.setEx(keyOfRedisOfChapter, REDIS_CACHE_EXPIRATION, JSON.stringify(chapterData)); // TTL (step 5.1)
 
     return chapterData;
   };
@@ -187,7 +187,7 @@ class Chapter {
        })
       
        if(chapterData) {
-         await this.redisClient.set(key , JSON.stringify(chapterData)) ; 
+         await this.redisClient.setEx(key, REDIS_CACHE_EXPIRATION, JSON.stringify(chapterData)); // TTL (step 5.1)
        }
        return chapterData; 
     } 

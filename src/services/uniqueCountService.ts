@@ -6,6 +6,7 @@ import { PrismaClient } from "@prisma/client";
 import { BitmapCheckResult, SeenQuestionsResult } from "../types/uniqueQuestion.types";
 import { streakCacheService } from "./streakCacheService";
 import { RedisScript } from "../lib/redisScript";
+import { BITMAP_TTL_SEC } from "../config/redisTtl";
 
 // ─── Bitmap helpers (step 4.3) ────────────────────────────────────────────────
 // Redis bit offset i is bit (7 - i % 8) of byte i / 8 (most significant first).
@@ -25,6 +26,21 @@ export function countSetBits(bitmap: Buffer): number {
   }
   return n;
 }
+
+// Student bitmaps are a copy of DB data (correct answers), so they get a TTL
+// (step 5.1), renewed on every write. A missing bitmap is rebuilt from the DB.
+export { BITMAP_TTL_SEC };
+
+// KEYS: bitmap. ARGV: ttl, "1" = write even if the key is missing, offsets...
+// Returns the previous bits, or {-1} when the bitmap is missing (caller
+// rebuilds it from the DB first, then calls again with "1").
+const MARK = new RedisScript(`
+if ARGV[2] ~= "1" and redis.call("EXISTS", KEYS[1]) == 0 then return {-1} end
+local out = {}
+for i = 3, #ARGV do out[#out + 1] = redis.call("SETBIT", KEYS[1], tonumber(ARGV[i]), 1) end
+redis.call("EXPIRE", KEYS[1], tonumber(ARGV[1]))
+return out
+`);
 
 // KEYS: index hash, counter. ARGV: questionId. Returns its bit index.
 const REGISTER = new RedisScript(`
@@ -158,9 +174,7 @@ class QuestionBitmapRegistry {
       bitIndex = await this.registerNewQuestion(questionId);
     }
 
-    const key = this.studentKey(studentId);
-
-    const previousValue = await this.redis.setBit(key, bitIndex, 1);
+    const [previousValue] = await this.setBits(studentId, [bitIndex]);
     const isFirstAttempt = previousValue === 0;
 
     // Update streak for EVERY question solved (even if not unique)
@@ -177,23 +191,19 @@ class QuestionBitmapRegistry {
 
     if (questionIds.length === 0) return new Map();
 
-    const key = this.studentKey(studentId);
     const results = new Map<string, BitmapCheckResult>();
-    const pipeline = this.redis.multi();
     const indexedQuestions: { questionId: string; bitIndex: number }[] = [];
 
-    // Pipeline all SETBIT operations
     for (const questionId of questionIds) {
       let bitIndex = this.questionToIndex.get(questionId);
       if (bitIndex === undefined) {
         bitIndex = await this.registerNewQuestion(questionId);
       }
       indexedQuestions.push({ questionId, bitIndex });
-      pipeline.setBit(key, bitIndex, 1);
     }
 
-    // Execute pipeline to get all previous bit states
-    const previousBits = await pipeline.exec();
+    // All SETBITs in one script call; previous bit states come back in order.
+    const previousBits = await this.setBits(studentId, indexedQuestions.map((q) => q.bitIndex));
 
     // Map results back to questionIds, routing through unknown to satisfy TS strict mode
     indexedQuestions.forEach(({ questionId, bitIndex }, i) => {
@@ -311,11 +321,28 @@ class QuestionBitmapRegistry {
       }
     }
 
+    pipeline.expire(key, BITMAP_TTL_SEC); // no-op if nothing was set
     await pipeline.exec();
 
     console.log(
       `[QuestionBitmapRegistry] Synced ${allIds.size} unique questions for student ${studentId}.`
     );
+  }
+
+  /**
+   * Sets bits and renews the TTL. If the bitmap is missing (expired, or lost
+   * on a Redis restart) it is rebuilt from the DB first. Before step 5.1 the
+   * write created a bitmap holding only this answer, and since the key then
+   * existed, the rebuild never ran: the student's solved count dropped.
+   */
+  private async setBits(studentId: string, offsets: number[]): Promise<number[]> {
+    const key = this.studentKey(studentId);
+    let prev: any[] = await MARK.run(this.redis, [key], [BITMAP_TTL_SEC, "0", ...offsets]);
+    if (Number(prev[0]) === -1) {
+      await this.syncFromDB(studentId);
+      prev = await MARK.run(this.redis, [key], [BITMAP_TTL_SEC, "1", ...offsets]);
+    }
+    return prev.map(Number);
   }
 
   async clearStudentBitmap(studentId: string): Promise<void> {
