@@ -296,6 +296,12 @@ sequenceDiagram
 - `npm run typecheck`: `tsc` for the app and the tests.
 - CI (`.github/workflows/ci.yml`) runs all of the above plus `npm audit --omit=dev --audit-level=critical` on every push to `main` and every pull request.
 
+## 🚨 Error tracking and alerts
+
+- Set `SENTRY_DSN` (free Sentry project) on the API and the worker. Crashes, unhandled rejections and every `console.error` line are reported, grouped by message and at most once per 10 minutes each, with no request data and emails masked. Off (nothing loaded) without it.
+- The worker's watchdog job checks the queues every minute and alerts when a dead-letter queue has messages, or a queue stays above 100 messages or has no consumer for 5 minutes (`QUEUE_ALERT_*`).
+- Uptime: point a free UptimeRobot monitor at `GET /health` on the API (and the worker's health port).
+
 ## 📈 Load test
 
 `scripts/loadtest/` simulates students taking a test the way the frontend does: log in, start a paper, open it, autosave the changed answers every 2 minutes, reload and check every saved answer is there, submit, and wait for the stored report. Run it against a **local or staging** API, never production.

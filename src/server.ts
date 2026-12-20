@@ -34,6 +34,10 @@ import { httpMetricsMiddleware, metricsHandler, METRICS_PATH, startMetricsLogger
 import { bodyParsers, bodyErrorHandler, securityHeaders } from "./middlewares/security";
 import { assertEncryptionKey } from "./utils/encryption";
 import { closeHttpServer, closeSharedClients, installShutdown, isShuttingDown } from "./lib/shutdown";
+import { expressErrorHandler, flushErrorTracking, initErrorTracking } from "./lib/errorTracking";
+
+// Step 8.3: Sentry, only when SENTRY_DSN is set.
+initErrorTracking("api");
 
 // Refuse to start without the response-encryption key (step 2.7).
 try {
@@ -117,6 +121,8 @@ app.use("/api/banner", bannerRoutes);
 app.use("/api/search", searchRoutes);
 // Oversized uploads on the question routes: clean 413 JSON (step 2.7).
 app.use(bodyErrorHandler);
+// Anything a route didn't handle: logged (→ Sentry) and a JSON 500 (step 8.3).
+app.use(expressErrorHandler);
 
 // ==========================================
 // 4. SERVER STARTUP & PORT BINDING
@@ -130,6 +136,7 @@ const server = app.listen(Number(port), "0.0.0.0", () => {
 // (up to SHUTDOWN_GRACE_SEC), then connections close.
 installShutdown("API", [
   ["finish open requests", (deadline) => closeHttpServer(server, deadline)],
+  ["send error reports", () => flushErrorTracking()],
   ...closeSharedClients(),
 ]);
 

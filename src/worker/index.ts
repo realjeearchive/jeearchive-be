@@ -25,6 +25,8 @@ import { waitForRedis } from "../lib/redisBootstrap";
 import { track, waitForIdle, inFlightCount } from "../lib/inFlight";
 import { closeHttpServer, closeSharedClients, installShutdown } from "../lib/shutdown";
 import { stopConsumers } from "../rabbitmq/consumerRunner";
+import { flushErrorTracking, initErrorTracking, reportAlert } from "../lib/errorTracking";
+import { evaluateQueues, newAlertState } from "../lib/queueAlerts";
 import {
   EMAIL_ADDING_WORKER_PORT,
   EMAIL_WORKER_PORT,
@@ -64,6 +66,8 @@ export function healthPort(jobs: Job[]): number {
 
 // Tests COMPLETED 10 min - 48 h ago that still have no analytics.
 const ANALYTICS_SWEEP_INTERVAL_MS = 10 * 60_000;
+// Step 8.3: queue depth / dead-letter check.
+const QUEUE_ALERT_INTERVAL_MS = Number(process.env.QUEUE_ALERT_CHECK_SEC ?? 60) * 1000;
 const ANALYTICS_SWEEP_MIN_AGE_MS = 10 * 60_000;
 const ANALYTICS_SWEEP_WINDOW_MS = 48 * 3600_000;
 
@@ -149,6 +153,13 @@ async function startJob(job: Job) {
         metrics.inc("watchdog.analyticsRequeued", stuck.length);
         if (stuck.length) console.info(`Watchdog: re-queued analytics for ${stuck.length} tests.`);
       });
+      // Step 8.3: dead letters, backlog, or no consumer → alert.
+      const alertState = newAlertState();
+      every(QUEUE_ALERT_INTERVAL_MS, "Queue alert check", async () => {
+        const stats = await rabbitMQClient.queueStats();
+        if ("error" in stats) return; // reconnecting: the health check covers it
+        for (const a of evaluateQueues(stats as any, Date.now(), alertState)) reportAlert(a.key, a.message, { queues: stats });
+      });
       return;
     }
   }
@@ -158,6 +169,7 @@ async function startJob(job: Job) {
 const NEEDS_REDIS: Job[] = ["eval", "autosave", "practice"];
 
 export async function startWorker(jobs: Job[]) {
+  initErrorTracking("worker"); // step 8.3; no-op without SENTRY_DSN
   console.info(`Starting worker: ${jobs.join(", ")}`);
   startMetricsLogger(`worker:${jobs.join("+")}`);
 
@@ -199,6 +211,7 @@ export async function startWorker(jobs: Job[]) {
       }
     }],
     ["close health server", (deadline) => closeHttpServer(server, Math.min(deadline, Date.now() + 2_000))],
+    ["send error reports", () => flushErrorTracking()],
     ...closeSharedClients(),
   ]);
 }
