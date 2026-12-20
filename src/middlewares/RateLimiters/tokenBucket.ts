@@ -67,6 +67,9 @@ export class TokenBucket implements RateLimiter {
       // bucket (e.g. one getPaper per 2s for the whole site).
       const userId =
         (typeof req.user === "string" ? req.user : req.user?.id) || req.ip;
+      // Redis reconnecting: allow at once instead of queueing the command
+      // until it's back (a request used to hang for minutes; step 5.3).
+      if (!redisManager.isReady()) throw new Error("Redis (REDIS_HOST) is not connected");
       const redisClient = redisManager.getAuthRedis(userId);
       const key = `rl:tb:${this.place}:${userId}`;
       const args = {

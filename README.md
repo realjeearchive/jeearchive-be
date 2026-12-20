@@ -31,7 +31,7 @@ pinned: false
 |--------|-------|
 | **Core Environment** | Node.js, Express.js, TypeScript |
 | **Database & ORM** | TiDB (MySQL), Prisma ORM |
-| **Caching & In-Memory** | Aiven Valkey (Single Cache & Hash Ring), Redis Cloud (Bitmaps) |
+| **Caching & In-Memory** | Redis/Valkey: question cache (`QUESTION_STORE_REDIS_URL`); sessions, live data and bitmaps (`REDIS_HOST`) |
 | **Message Broker** | RabbitMQ via CloudAMQP |
 | **Storage & File Caching** | Backblaze B2, Cloudflare Cache |
 | **Secrets Management** | Doppler (Env Injection) |
@@ -89,7 +89,7 @@ flowchart TB
     %% Data Stores
     subgraph DataLayer ["Data & Persistence"]
         RedisCache[(Single Redis Cache)]:::cache
-        RedisRing[(Redis Hash Ring)]:::cache
+        RedisRing[(Redis REDIS_HOST)]:::cache
         Prisma[Prisma ORM]:::data
         DB[(TiDB / MySQL)]:::data
     end
@@ -135,30 +135,14 @@ flowchart TB
     CF -->|Fetch if missed| B2
 ```
 
-*Note: The system utilizes two distinct Redis architectures. A **Single Redis Cache** is used for read-heavy static data (like Chapter Data and PYQ metadata); if a cache miss occurs here, the Core Services query the Database directly. Meanwhile, a **Redis Hash Ring** is used exclusively for temporary, write-heavy session data (like active test data, dashboard analytics, and Auth OTPs) until it is permanently saved. Backblaze B2 is heavily utilized for storing the actual images of the questions. The API returns the JSON Data / URL, and only then does the client hit the Backblaze B2 service (via Cloudflare) to fetch the actual file. Additionally, Core Services also interact with the Cloudflare Cache to fetch these question images when required for internal processing.*
+*Note: The system utilizes two distinct Redis architectures. A **Single Redis Cache** is used for read-heavy static data (like Chapter Data and PYQ metadata); if a cache miss occurs here, the Core Services query the Database directly. Meanwhile, a second Redis (`REDIS_HOST`) holds the temporary, write-heavy session data (like active test data, dashboard analytics, and Auth OTPs) until it is permanently saved. Backblaze B2 is heavily utilized for storing the actual images of the questions. The API returns the JSON Data / URL, and only then does the client hit the Backblaze B2 service (via Cloudflare) to fetch the actual file. Additionally, Core Services also interact with the Cloudflare Cache to fetch these question images when required for internal processing.*
 
-### 2. Consistent Hashing & Redis Clusters (For Temporary Data)
-To ensure high availability and load distribution across multiple Redis instances, the system implements a custom **Hash Ring (`HashRingService`)** for Consistent Hashing. This cluster is **strictly used for temporary, volatile data** (like active test sessions, auth OTPs, and real-time dashboard analytics) until it is persisted. 
-- **Dual Hash Rings**: The system maintains two separate rings, one for Authentication (`authRing`) and one for Dashboard Caching (`dashboardRing`).
-- **Deterministic Routing**: When a user requests data, their `userId` is hashed using MD5 to route to the nearest node.
-- **Node Rebalancing & Dynamic Scaling**: The hash ring allows for the dynamic addition or removal of Redis nodes on the fly. If the system experiences high load, new Redis nodes can be spun up and added to the ring for horizontal scaling without downtime. The system mathematically drains existing hash values and distributes them to the new nodes seamlessly.
+### 2. Redis connections
+Each process opens two Redis connections (`src/lib/redis.ts`):
+- **`REDIS_HOST`**: everything per-user and temporary until it is saved: logins/OTP, rate limits, autosaved answers, pending practice attempts, streaks, report caches, and the solved-question bitmaps.
+- **`QUESTION_STORE_REDIS_URL`**: read-only caches of question/paper/chapter data (can be the same server).
 
-```mermaid
-graph TD
-    classDef cache fill:#DB4437,stroke:#fff,stroke-width:2px,color:#fff
-    
-    subgraph HashRing [Consistent Hash Ring]
-        direction TB
-        N1((Node A <br/> Hash: 100)):::cache --> N2((Node B <br/> Hash: 300)):::cache
-        N2 --> N3((Node C <br/> Hash: 500)):::cache
-        N3 --> N4((Node D <br/> Hash: 700)):::cache
-        N4 --> N5((Node E <br/> Hash: 900)):::cache
-        N5 -.->|Wraps Around| N1
-    end
-    
-    User[Student Request] --> Hash[MD5 Hash: 650]
-    Hash -->|Routes to next highest| N4
-```
+Until December 2026 the first one was reached through two consistent-hash rings (auth and dashboard). Every ring only ever had the one `REDIS_HOST` node, so they were replaced by a single client (plan step 5.3). If one Redis is ever not enough, sharding can be added back in `src/lib/redisManager.ts`.
 
 ### 3. Rate Limiting Strategies
 Two distinct algorithms are implemented based on route sensitivity:
@@ -192,9 +176,9 @@ Tracking which questions a student has attempted across thousands of questions c
 ### 5. In-Memory Data Flow & Caching Strategies
 To reduce database bottleneck during ongoing tests, the two Redis architectures split the load:
 - **Heavy Read Caching (Single Redis)**: Static data like Question Banks, Chapter Data, and Year-wise Papers are heavily cached in a single Redis instance. On a cache miss, the DB is queried.
-- **Write-Heavy Operations (Hash Ring)**: Live analytics, OTPs, and active test statuses are primarily written to the Redis Hash Ring.
-- **2-Minute Sync via RabbitMQ**: During the test time, updates occur every **2 minutes**. The data flows from the Redis Hash Ring, gets pushed to a RabbitMQ queue, and is then consumed and saved into the primary database.
-- **Cleanup**: Once securely persisted, the database workflow explicitly deletes the temporary data from the Hash Ring to free up memory.
+- **Write-Heavy Operations (REDIS_HOST)**: Live analytics, OTPs, and active test statuses are primarily written to the Redis (`REDIS_HOST`).
+- **2-Minute Sync via RabbitMQ**: During the test time, updates occur every **2 minutes**. The data flows from the Redis (`REDIS_HOST`), gets pushed to a RabbitMQ queue, and is then consumed and saved into the primary database.
+- **Cleanup**: Once securely persisted, the database workflow explicitly deletes the temporary data from Redis to free up memory.
 
 ```mermaid
 sequenceDiagram
@@ -258,14 +242,14 @@ graph TD
 
 ### 8. Authentication Flow & Database Pooling
 - **Authentication**: Supports traditional email/password login securely hashed with **Bcrypt**, alongside seamless **Google OAuth** integration. Sessions are securely managed using **JSON Web Tokens (JWT)**.
-- **OTP Verification Flow**: When a user registers or resets a password, a generated OTP is temporarily stored in the **Redis Hash Ring**. To prevent abuse, OTP requests are strictly rate-limited using the **Sliding Window Log Algorithm**. If the rate limit is passed, an event is published to the `email_queue`. A dedicated background worker on Render consumes this event and emails the OTP to the user via the **Brevo** service. Once the user enters the OTP, the API verifies it instantly against the Hash Ring.
+- **OTP Verification Flow**: When a user registers or resets a password, a generated OTP is temporarily stored in the **Redis (`REDIS_HOST`)**. To prevent abuse, OTP requests are strictly rate-limited using the **Sliding Window Log Algorithm**. If the rate limit is passed, an event is published to the `email_queue`. A dedicated background worker on Render consumes this event and emails the OTP to the user via the **Brevo** service. Once the user enters the OTP, the API verifies it instantly against Redis.
 
 ```mermaid
 sequenceDiagram
     participant User
     participant API
     participant SlidingWindow as Rate Limiter (Sliding Window)
-    participant RedisRing as Redis (Hash Ring)
+    participant RedisRing as Redis (REDIS_HOST)
     participant RMQ as RabbitMQ
     participant Worker as Auth Worker (Render)
     participant Brevo as Brevo (Email)

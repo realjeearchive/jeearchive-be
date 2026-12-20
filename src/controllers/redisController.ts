@@ -1,7 +1,8 @@
-import redisManager, { redactUrl } from "../lib/redisManager";
+import { redactUrl } from "../lib/redisManager";
+import { REDIS_HOST, QUESTION_STORE_REDIS_URL } from "../config/env";
+import { stateRedis, questionRedisclient } from "../lib/redis";
 import ApiError from "../utils/ApiError";
 import ApiResponse from "../utils/ApiResponse";
-import { RedisInstanceConfig } from "../types/redis.types";
 
 // Plan step 2.4. The routes that added/removed ring nodes and shut Redis
 // down are gone: they connected to any URL from the request body (SSRF) and
@@ -31,22 +32,15 @@ export function isDeletableCacheKey(key: unknown): key is string {
   return CACHE_KEYS_EXACT.includes(key) || CACHE_KEY_PREFIXES.some((p) => key.startsWith(p) && key.length > p.length);
 }
 
-/** Node info without passwords, usernames or credentials in URLs. */
-function describeNode(c: RedisInstanceConfig) {
-  return c.type === 2
-    ? { type: 2, url: redactUrl(c.url) }
-    : { type: 1, host: c.host, port: c.port };
-}
-
 export class RedisController {
   // GET /api/redis/cluster/nodes
   public getActiveNodes = async (_req: any, res: any) => {
     try {
-      const { authNodes, dashboardNodes } = redisManager.getActiveClusters();
+      // Step 5.3: no rings any more; the two connections (passwords redacted).
       return res.status(200).json(
-        new ApiResponse("Successfully fetched active Redis clusters.", {
-          authNodes: authNodes.map(describeNode),
-          dashboardNodes: dashboardNodes.map(describeNode),
+        new ApiResponse("Successfully fetched active Redis connections.", {
+          stateRedis: { url: redactUrl(REDIS_HOST), connected: stateRedis.isReady },
+          questionsRedis: { url: redactUrl(QUESTION_STORE_REDIS_URL), connected: questionRedisclient.isReady },
         }),
       );
     } catch (err: any) {
@@ -67,7 +61,6 @@ export class RedisController {
           ),
         );
       }
-      const { questionRedisclient } = await import("../lib/redis");
       // A paper has two cached copies (with and without answers, step 2.3).
       const keys = key.startsWith("PaperData:") ? [key.replace(/:student$/, ""), key.replace(/:student$/, "") + ":student"] : [key];
       const deleted = await questionRedisclient.del(keys);

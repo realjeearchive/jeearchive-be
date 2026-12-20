@@ -22,8 +22,8 @@ import { emailRoutes } from "./routes/email";
 import { analyticsRoutes } from "./routes/analytics";
 import { questionBitmapRegistry } from "./services/uniqueCountService";
 import { adminRedisRoutes } from "./routes/redis";
-import { ensureRedisRings, isRingReady, ringStatus } from "./lib/redisBootstrap";
-import { questionBitMapRedisclient, questionRedisclient } from "./lib/redis";
+import { isRedisReady, waitForRedis } from "./lib/redisBootstrap";
+import { questionRedisclient } from "./lib/redis";
 import { chapterWiseRoutes } from "./routes/chapterWise";
 import { userRoutes } from "./routes/user";
 import { bookMarkedRoutes } from "./routes/bookMarked";
@@ -76,8 +76,7 @@ app.use("/health", function (req: Request, res: Response) {
 // only gets traffic once Redis + RabbitMQ are up.
 app.get("/ready", function (req: Request, res: Response) {
   const checks = {
-    authRedis: isRingReady("auth"),
-    dashboardRedis: isRingReady("dashboard"),
+    redis: isRedisReady(),
     rabbitmq: rabbitMQClient.isConnected(),
   };
   const ready = Object.values(checks).every(Boolean);
@@ -85,9 +84,6 @@ app.get("/ready", function (req: Request, res: Response) {
     ready,
     checks,
     info: {
-      authRing: ringStatus("auth"),
-      dashboardRing: ringStatus("dashboard"),
-      bitmapRedis: questionBitMapRedisclient.isReady,
       questionsRedis: questionRedisclient.isReady,
     },
   });
@@ -129,11 +125,10 @@ app.listen(Number(port), "0.0.0.0", () => {
 });
 
 const initializeServices = async () => {
-  // Redis rings first and independently: OTP, streaks, caches and rate limits
-  // depend on them, and the RabbitMQ connect below can block for minutes while
-  // it retries. Keeps retrying (backoff up to 30 s) until Redis is reachable.
-  ensureRedisRings(["auth", "dashboard"]).catch((err) =>
-    console.error("[redis] Ring bootstrap stopped:", err?.message ?? err),
+  // Redis connects on its own (lib/redis.ts, retries until reachable);
+  // /ready reports it. This only logs while it is still down.
+  waitForRedis().catch((err) =>
+    console.error("[redis] startup wait stopped:", err?.message ?? err),
   );
 
   try {

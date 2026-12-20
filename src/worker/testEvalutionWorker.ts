@@ -5,7 +5,7 @@ import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 
 import {  EVALUATION_WORKER_PORT } from "../config/env";
 import { UpdateFinalEvaluationConsumer } from "../rabbitmq/consumers/testEvalution-consumer";
-import { ensureRedisRings } from "../lib/redisBootstrap";
+import { waitForRedis } from "../lib/redisBootstrap";
 import { REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD } from "../config/env";
 
 const testEvaluationWorker = async () => {
@@ -17,7 +17,7 @@ const testEvaluationWorker = async () => {
 
         // 2. Initialize Redis Rings
         // Throws after 5 failed attempts; the catch below exits so the platform restarts us.
-        await ensureRedisRings(["auth", "dashboard"], { maxAttempts: 5 });
+        await waitForRedis({ maxAttempts: 5 });
 
         // 3. Start the Consumer
         const updateFinalEvaluation = new UpdateFinalEvaluationConsumer(rabbitMQClient);

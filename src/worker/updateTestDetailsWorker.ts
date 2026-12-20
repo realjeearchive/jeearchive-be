@@ -4,7 +4,7 @@ import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { UpdateTestDetailsConsumer } from "../rabbitmq/consumers/updateTestDetails-consumer";
 import { UPDATE_WORKER_PORT } from "../config/env"; 
-import { ensureRedisRings } from "../lib/redisBootstrap";
+import { waitForRedis } from "../lib/redisBootstrap";
 import { metrics } from "../lib/metrics";
 import { sweepDueAutosaves } from "../services/autosaveFlushService";
 import { autosaveDbIntervalMs } from "../services/autosaveStore";
@@ -17,7 +17,7 @@ const startUpdateWorker = async () => {
         await rabbitMQClient.connect();
 
         // Throws after 5 failed attempts; the catch below exits so the platform restarts us.
-        await ensureRedisRings(["auth", "dashboard"], { maxAttempts: 5 });
+        await waitForRedis({ maxAttempts: 5 });
 
       
         const updateConsumer = new UpdateTestDetailsConsumer(rabbitMQClient);

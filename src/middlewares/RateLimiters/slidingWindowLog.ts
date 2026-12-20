@@ -63,8 +63,9 @@ export class SlidingWindowLog implements RateLimiter {
       return next(new ApiError("Missing identifier for rate limiting", 400));
     }
 
-    if (redisManager.authRing.getActiveNodes().length === 0) {
-      return this.redisDown(res, next, "auth Redis ring is empty");
+    // Fail fast while Redis is reconnecting instead of queueing the request.
+    if (!redisManager.isReady()) {
+      return this.redisDown(res, next, "Redis (REDIS_HOST) is not connected");
     }
 
     let requestCount: number;

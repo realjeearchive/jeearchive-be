@@ -3,7 +3,7 @@ import express from "express";
 import { metricsHandler, METRICS_PATH, startMetricsLogger } from "../lib/metrics";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { SubmitChapterAttemptConsumer } from "../rabbitmq/consumers/submitChapterAttempt-consumer";
-import { ensureRedisRings } from "../lib/redisBootstrap";
+import { waitForRedis } from "../lib/redisBootstrap";
 import { REDIS_HOST, REDIS_PORT, REDIS_USERNAME, REDIS_PASSWORD,   SUBMIT_CHAPTER_WISE_PORT } from "../config/env";
 import { questionBitmapRegistry } from "../services/uniqueCountService";
 import { metrics } from "../lib/metrics";
@@ -19,7 +19,7 @@ const startSubmitChapterWorker = async () => {
 
     // Initialise the Dashboard Redis ring so cacheService works in this worker process
     // Throws after 5 failed attempts; the catch below exits so the platform restarts us.
-    await ensureRedisRings(["dashboard"], { maxAttempts: 5 });
+    await waitForRedis({ maxAttempts: 5 });
 
     // Load the bitmap registry so questionBitmapRegistry.markAttempted() works
     await questionBitmapRegistry.load();

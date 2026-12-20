@@ -1,77 +1,36 @@
 // =================================================================
 // lib/redisBootstrap.ts
-// Puts the REDIS_HOST node into the auth and/or dashboard hash rings
-// at process startup (plan step 1.1).
+// Waits for the REDIS_HOST connection at process startup.
 //
-// Before this, only some workers filled their rings; the API never did,
-// so in the API every OTP, streak, cache and rate-limit call hit
-// "No Redis instances available" until someone called the admin
-// /api/redis/cluster/*/add route, and that had to be repeated after
-// every deploy or restart.
+// Step 1.1 made every process fill its hash rings at startup; step 5.3
+// replaced the rings with the single REDIS_HOST client from lib/redis.ts,
+// which connects (and keeps retrying) on its own. Workers call this so they
+// don't start consuming before Redis is reachable.
 // =================================================================
 
-import redisManager from "./redisManager";
 import { REDIS_HOST } from "../config/env";
-import { RedisInstanceConfig } from "../types/redis.types";
-
-export type RingName = "auth" | "dashboard";
+import { stateRedis } from "./redis";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function ringOf(name: RingName) {
-  return name === "auth" ? redisManager.authRing : redisManager.dashboardRing;
-}
-
-// True when the ring has at least one node and every client is connected.
-export function isRingReady(name: RingName): boolean {
-  const ring = ringOf(name);
-  const nodes = ring.getActiveNodes();
-  if (nodes.length === 0) return false;
-  return nodes.every((config) => (ring.getClient(config) as any)?.isReady === true);
-}
-
-export function ringStatus(name: RingName) {
-  const ring = ringOf(name);
-  const nodes = ring.getActiveNodes();
-  return {
-    nodes: nodes.length,
-    connected: nodes.filter((config) => (ring.getClient(config) as any)?.isReady === true).length,
-  };
+export function isRedisReady(): boolean {
+  return stateRedis.isReady;
 }
 
 /**
- * Adds the REDIS_HOST node to the given rings. Safe to call more than once:
- * a ring that already holds this node is skipped.
- *
- * Retries with backoff (2 s, 4 s, ... capped at 30 s) until it succeeds or
- * `maxAttempts` is used up, then throws the last error.
+ * Resolves once the REDIS_HOST client is connected. Checks with backoff
+ * (2 s, 4 s, ... capped at 30 s); after `maxAttempts` checks it throws.
  */
-export async function ensureRedisRings(
-  rings: RingName[],
-  { maxAttempts = Infinity }: { maxAttempts?: number } = {},
-): Promise<void> {
-  if (!REDIS_HOST) {
-    throw new Error("REDIS_HOST is not set: auth/dashboard Redis rings cannot start");
-  }
-  const config: RedisInstanceConfig = { type: 2, url: REDIS_HOST };
-
-  for (const name of rings) {
-    const ring = ringOf(name);
-    for (let attempt = 1; ; attempt++) {
-      if (ring.getConfigByIdentifier(config)) break; // already present
-      try {
-        if (name === "auth") await redisManager.addAuthInstances([{ ...config }]);
-        else await redisManager.addDashboardInstances([{ ...config }]);
-        console.info(`[redis] ${name} ring ready (attempt ${attempt})`);
-        break;
-      } catch (err: any) {
-        if (attempt >= maxAttempts) throw err;
-        const delay = Math.min(30_000, 2_000 * 2 ** (attempt - 1));
-        console.error(
-          `[redis] ${name} ring connect failed (attempt ${attempt}): ${err?.message ?? err}. Retrying in ${delay / 1000}s`,
-        );
-        await sleep(delay);
-      }
+export async function waitForRedis({ maxAttempts = Infinity }: { maxAttempts?: number } = {}): Promise<void> {
+  if (!REDIS_HOST) throw new Error("REDIS_HOST is not set: Redis cannot start");
+  for (let attempt = 1; ; attempt++) {
+    if (stateRedis.isReady) {
+      if (attempt > 1) console.info(`[redis] connected (check ${attempt})`);
+      return;
     }
+    if (attempt >= maxAttempts) throw new Error(`Redis (REDIS_HOST) not reachable after ${attempt} checks`);
+    const delay = Math.min(30_000, 2_000 * 2 ** (attempt - 1));
+    console.error(`[redis] not connected yet (check ${attempt}). Checking again in ${delay / 1000}s`);
+    await sleep(delay);
   }
 }

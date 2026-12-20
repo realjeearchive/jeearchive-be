@@ -1,9 +1,6 @@
 import {
   QUESTION_STORE_REDIS_URL,
   REDIS_HOST,
-  REDIS_PASSWORD,
-  REDIS_PORT,
-  REDIS_USERNAME,
   REDIS_CACHE_EXPIRATION_SECONDS
 } from "../config/env";
 import { createClient, RedisClientType } from "redis";
@@ -11,17 +8,27 @@ import { metrics } from "./metrics";
 
 export const REDIS_CACHE_EXPIRATION = REDIS_CACHE_EXPIRATION_SECONDS ? parseInt(REDIS_CACHE_EXPIRATION_SECONDS, 10) : 86400 * 7;
 
+// Step 5.3: two Redis connections per process instead of four.
+//   stateClient     (REDIS_HOST): logins/OTP, rate limits, autosave,
+//                   practice, streaks, report caches and the solved-question
+//                   bitmaps. Before, the same server was reached through this
+//                   client plus an "auth" and a "dashboard" hash ring, each
+//                   with its own connection (the rings only ever held this
+//                   one node since step 1.1).
+//   questionsClient (QUESTION_STORE_REDIS_URL): question/paper caches; may be
+//                   a different Redis.
+// Both connect independently and keep retrying until they're up (before,
+// the question cache waited for REDIS_HOST to connect first).
 class RedisConfig {
-  public questionBitMapclient: RedisClientType;
+  public questionBitMapclient: RedisClientType; // = stateClient (old name, still used)
+  public stateClient: RedisClientType;
   public questionsClient : RedisClientType ; 
   constructor() {
-    const questionBitMapclientPort = parseInt(REDIS_PORT as string, 10) || 6379;
-    
-    this.questionBitMapclient = createClient({
+    this.stateClient = createClient({
        url :  REDIS_HOST , 
        pingInterval : 1000*60*4 
     });
-   
+    this.questionBitMapclient = this.stateClient;
     
     this.questionsClient = createClient({
       url: QUESTION_STORE_REDIS_URL,
@@ -29,36 +36,42 @@ class RedisConfig {
     });
    
 
-    this.questionBitMapclient.on("error", (err: any) =>
-      console.error("Questions Bit Map Redis Client Error:", err),
+    this.stateClient.on("error", (err: any) =>
+      console.error("Redis (REDIS_HOST) error:", err?.message ?? err),
     );
-    this.questionBitMapclient.on("connect", () =>
-      console.info("Questions Bit Map Redis Connected Successfully"),
+    this.stateClient.on("ready", () =>
+      console.info("Redis (REDIS_HOST) connected"),
     );
     
     this.questionsClient.on("error"  , (err : any) => 
-      console.error("Questions Redis Client Error:" , err)
+      console.error("Questions Redis Client Error:" , err?.message ?? err)
     ) ;  
 
-    this.questionsClient.on("connect" , () => 
+    this.questionsClient.on("ready" , () => 
       console.info("Questions Redis Connected")  
     )
     
-    metrics.registerRedis("bitmap(REDIS_HOST)", this.questionBitMapclient as any);
+    metrics.registerRedis("state(REDIS_HOST)", this.stateClient as any);
     metrics.registerRedis("questions(QUESTION_STORE_REDIS_URL)", this.questionsClient as any);
 
     this.connect();
     
   }
 
-  private async connect() {
-    try {
-      await this.questionBitMapclient.connect();
-      await this.questionsClient.connect() ;
-    } catch (error) {
-      console.error("Failed to connect to Redis:", error);
+  private connect() {
+    for (const [name, client] of [["REDIS_HOST", this.stateClient], ["QUESTION_STORE_REDIS_URL", this.questionsClient]] as const) {
+      // connect() retries on its own until the server is reachable.
+      client.connect().catch((error) => console.error(`Failed to connect to Redis (${name}):`, error?.message ?? error));
     }
   }
+
+  /** Closes both connections (graceful shutdown). Never throws. */
+  async close() {
+    await Promise.all(
+      [this.stateClient, this.questionsClient].map((c) => (c.isOpen ? c.quit().catch(() => c.destroy()) : undefined)),
+    );
+  }
+
   
 
   // functions for the redis auth and all 
@@ -118,5 +131,6 @@ class RedisConfig {
 }
 
 export const redisConfig = new RedisConfig();
+export const stateRedis = redisConfig.stateClient;
 export const questionBitMapRedisclient = redisConfig.questionBitMapclient;
 export const questionRedisclient = redisConfig.questionsClient ; 
