@@ -32,6 +32,7 @@
     "script:check-question-json": "npx ts-node src/scripts/checkQuestionJson.ts"
   },
   "dependencies": {
+    "@prisma/adapter-mariadb": "~7.1.0",
     "@prisma/client": "~7.1.0",
     "@tidbcloud/prisma-adapter": "^6.17.0",
     "@tidbcloud/serverless": "^0.3.0",
@@ -60,7 +61,6 @@
     "typescript": "^5.9.3"
   },
   "devDependencies": {
-    "@prisma/adapter-mariadb": "^7.10.1",
     "concurrently": "^9.2.5",
     "ts-node": "^10.9.2"
   }
