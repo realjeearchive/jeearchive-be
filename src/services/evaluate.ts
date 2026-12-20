@@ -22,6 +22,12 @@
 //                both are known, else the sum of question times.
 //   avg time     overall time / number of questions in the paper.
 //   totals       every question of the paper counts, answered or not.
+//   bonus        (step 7.5) questions.isBonus: full positive marks for
+//                everyone, as NTA does for dropped questions. Answered:
+//                "correct". Not answered: stays "unattempted" (it doesn't
+//                count as attempted or solved) but still gets the marks.
+//                isOutOfSyllabus is NOT bonus: in a past paper it means
+//                "not in today's syllabus" and the real exam marked it.
 // =================================================================
 import { AnswerVerifyService } from "./answerVerifyService";
 import type {
@@ -43,6 +49,7 @@ export interface EvalQuestion {
   subjectName: string | null | undefined;
   chapterId: string | null | undefined;
   chapterName: string | null | undefined;
+  isBonus?: boolean | null;
 }
 
 export interface EvalAnswer {
@@ -78,6 +85,7 @@ export interface VerdictRow {
   subject: string | null;
   chapterId: string | null;
   chapterName: string | null;
+  isBonus: boolean;
 }
 
 /** SubjectStats keeps the old `paritalMarks` key (stored + read by the frontend); `partialMarks` is the same value. */
@@ -147,7 +155,10 @@ function add(acc: Acc, row: VerdictRow) {
   acc.totalQuestions++;
   acc.maxMarks += row.totalPositiveMarks;
   acc.timeTaken += row.timeSpent;
-  if (row.verdict === "unattempted") return;
+  if (row.verdict === "unattempted") {
+    acc.positiveMarks += Math.max(0, row.marks); // a bonus question's free marks
+    return;
+  }
   acc.attempt++;
   if (row.verdict === "correct") {
     acc.correct++;
@@ -197,7 +208,10 @@ export function evaluatePaper(input: EvalInput): EvaluatedReport {
     const userAnswer = normaliseAnswer(a?.userAnswer);
     const positive = q.positiveMarks ?? 4;
     const negative = q.negativeMarks ?? 1;
-    const result = verifier.questionResult(userAnswer, q.correctAnswer, q.type as any, positive, negative);
+    const isBonus = !!q.isBonus;
+    const result = isBonus
+      ? { verdict: (userAnswer.length > 0 ? "correct" : "unattempted") as Verdict, marks: positive }
+      : verifier.questionResult(userAnswer, q.correctAnswer, q.type as any, positive, negative);
     return {
       questionId: q.id,
       type: q.type,
@@ -212,6 +226,7 @@ export function evaluatePaper(input: EvalInput): EvaluatedReport {
       subject: q.subjectName ?? null,
       chapterId: q.chapterId ?? null,
       chapterName: q.chapterName ?? null,
+      isBonus,
     };
   });
 
@@ -286,5 +301,6 @@ export function questionsFromMeta(meta: any[]): EvalQuestion[] {
     subjectName: q.subjects?.name ?? null,
     chapterId: q.chapters?.id ?? q.chapterId ?? null,
     chapterName: q.chapters?.name ?? null,
+    isBonus: !!q.isBonus,
   }));
 }

@@ -35,6 +35,7 @@ const SELECT = {
   negativeMarks: true,
   subjectId: true,
   chapterId: true,
+  isBonus: true, // step 7.5: full marks to everyone
   subjects: { select: { name: true } },
   chapters: { select: { id: true, name: true } },
   // totalDuration: real time used in the test report (step 7.4).
@@ -50,6 +51,7 @@ export type QuestionMeta = {
   negativeMarks: number;
   subjectId: string;
   chapterId: string | null;
+  isBonus: boolean;
   subjects: { name: string };
   chapters: { id: string; name: string } | null;
   papers: { totalDuration: number | null; exam: { name: string } } | null;

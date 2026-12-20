@@ -27,9 +27,10 @@ class TestEvaluation {
         answers: lastStatus.questionStatus ?? [],
       });
 
-      // Unique-solved counts: every correctly answered question.
+      // Unique-solved counts: every correctly answered question. Bonus
+      // questions are "correct" for everyone (step 7.5), so not solved.
       const correctIds = report.finalVerdict
-        .filter((q) => q.verdict === "correct" && q.subject && SUBJECTS.has(q.subject))
+        .filter((q) => q.verdict === "correct" && !q.isBonus && q.subject && SUBJECTS.has(q.subject))
         .map((q) => q.questionId);
       if (correctIds.length > 0) {
         await questionBitmapRegistry.markAttemptedBatch(studentId, correctIds);

@@ -292,7 +292,8 @@ class QuestionBitmapRegistry {
 
     const [testAttempts, chapterAttempts] = await Promise.all([
       this.db.testQuestionAttemptStatus.findMany({
-        where: { studentId, isCorrect: true },
+        // Bonus questions are "correct" for everyone (step 7.5): not solved.
+        where: { studentId, isCorrect: true, questions: { isBonus: false } },
         select: { questionId: true },
         distinct: ["questionId"],
       }),
