@@ -204,7 +204,7 @@ sequenceDiagram
 Heavy tasks are offloaded to **RabbitMQ**.
 - **Queues Utilized**: `email_queue`, `emailAdding_queue`, `streak_update_queue`, `submitChapterAttempt_queue`, `testEvalution_queue`, `updateTestDetails_queue`.
 - **Producers**: The API services publish messages to specific exchanges.
-- **Consumers (Workers)**: Over **7 independent worker processes** are running concurrently on different **Render** services. They consume these messages to perform heavy lifting asynchronously (e.g., parsing 100+ questions for test evaluation).
+- **Consumers (Workers)**: one worker process, `src/worker/index.ts` (`npm run start:prod:worker`), runs every consumer and timer. `WORKERS=eval,email,...` picks a subset (jobs: `eval`, `autosave`, `practice`, `email`, `emailAdd`, `watchdog`), so a busy job can get its own service later. The old per-worker scripts (`start:prod:worker:email`, ...) still work: each starts the same file with one job.
 
 ```mermaid
 graph TD
