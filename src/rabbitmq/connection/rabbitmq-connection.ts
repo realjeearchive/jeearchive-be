@@ -64,6 +64,7 @@ class RabbitMQClient {
   private reconnectAttempts: number = 0;
   private reconnecting: boolean = false; // 🔒 Lock flag
   private exitOnFailure: boolean = false;
+  private closing: boolean = false; // set by close(): no more reconnects
   private reconnectListeners: Array<() => Promise<void>> = [];
   private readonly MAX_RECONNECT_ATTEMPTS = 10;
   private readonly RECONNECT_DELAY_MS = 5000;
@@ -88,6 +89,7 @@ class RabbitMQClient {
 
   async connect() {
     if (this.connected && this.channel) return;
+    if (this.closing) throw new Error("RabbitMQ client is closed (shutting down)");
 
     try {
       console.info(`Connecting to RabbitMQ... (Attempt ${this.reconnectAttempts + 1})`);
@@ -171,7 +173,7 @@ class RabbitMQClient {
 
   private handleDisconnect() {
     // Prevent multiple simultaneous reconnect loops
-    if (this.reconnecting) return;
+    if (this.reconnecting || this.closing) return;
 
     this.connected = false;
     this.channel = null;
@@ -181,6 +183,10 @@ class RabbitMQClient {
   }
 
   private async scheduleReconnect() {
+    if (this.closing) {
+      this.reconnecting = false;
+      return;
+    }
     if (this.reconnectAttempts >= this.MAX_RECONNECT_ATTEMPTS) {
       console.error(`Max reconnect attempts (${this.MAX_RECONNECT_ATTEMPTS}) reached. Giving up.`);
       this.reconnecting = false;
@@ -197,6 +203,26 @@ class RabbitMQClient {
 
     await new Promise((resolve) => setTimeout(resolve, delay));
     await this.connect();
+  }
+
+  /**
+   * Graceful shutdown (step 6.2): closes the channel and connection without
+   * reconnecting. Messages still unacked go back to their queue.
+   */
+  async close(): Promise<void> {
+    this.closing = true;
+    this.exitOnFailure = false;
+    const channel = this.channel;
+    const connection = this.connection;
+    this.connected = false;
+    this.channel = null;
+    this.connection = null;
+    try {
+      await channel?.close();
+    } catch {}
+    try {
+      await connection?.close();
+    } catch {}
   }
 
   // Message/consumer counts per queue. Each check uses its own short-lived

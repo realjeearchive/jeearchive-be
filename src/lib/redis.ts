@@ -68,7 +68,11 @@ class RedisConfig {
   /** Closes both connections (graceful shutdown). Never throws. */
   async close() {
     await Promise.all(
-      [this.stateClient, this.questionsClient].map((c) => (c.isOpen ? c.quit().catch(() => c.destroy()) : undefined)),
+      // quit() waits for pending replies; on a client that is still
+      // reconnecting it would wait for the server, so drop those instead.
+      [this.stateClient, this.questionsClient].map((c) =>
+        c.isReady ? c.quit().catch(() => c.destroy()) : c.isOpen ? c.destroy() : undefined,
+      ),
     );
   }
 

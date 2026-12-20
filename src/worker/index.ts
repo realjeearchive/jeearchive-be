@@ -22,6 +22,9 @@ import { metrics, metricsHandler, METRICS_PATH, startMetricsLogger } from "../li
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { MAIN_EXCHANGE, ROUTING_KEYS } from "../rabbitmq/topology";
 import { waitForRedis } from "../lib/redisBootstrap";
+import { track, waitForIdle, inFlightCount } from "../lib/inFlight";
+import { closeHttpServer, closeSharedClients, installShutdown } from "../lib/shutdown";
+import { stopConsumers } from "../rabbitmq/consumerRunner";
 import {
   EMAIL_ADDING_WORKER_PORT,
   EMAIL_WORKER_PORT,
@@ -74,7 +77,7 @@ function every(ms: number, label: string, fn: () => Promise<void>) {
       if (running) return;
       running = true;
       try {
-        await fn();
+        await track(fn()); // shutdown waits for a sweep that has started
       } catch (err: any) {
         console.error(`${label} failed:`, err?.message ?? err);
       } finally {
@@ -183,12 +186,21 @@ export async function startWorker(jobs: Job[]) {
   const port = healthPort(jobs);
   const server = app.listen(port, () => console.info(`Health check server listening on port ${port}`));
 
-  process.on("SIGTERM", () => {
-    console.info("SIGTERM received. Closing worker...");
-    timers.forEach(clearInterval);
-    server.close();
-    process.exit(0);
-  });
+  // Graceful shutdown (step 6.2): stop taking work, let started work
+  // finish (up to SHUTDOWN_GRACE_SEC), then close connections.
+  installShutdown("worker", [
+    ["stop timers", () => timers.forEach(clearInterval)],
+    ["stop consumers", () => stopConsumers()],
+    ["wait for jobs in progress", async (deadline) => {
+      const n = inFlightCount();
+      if (n) console.info(`Waiting for ${n} job(s) in progress...`);
+      if (!(await waitForIdle(deadline - Date.now()))) {
+        console.warn(`${inFlightCount()} job(s) still running at the deadline; their messages go back to the queue.`);
+      }
+    }],
+    ["close health server", (deadline) => closeHttpServer(server, Math.min(deadline, Date.now() + 2_000))],
+    ...closeSharedClients(),
+  ]);
 }
 
 if (require.main === module) {

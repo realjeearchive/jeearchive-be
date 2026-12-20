@@ -17,6 +17,7 @@
 import type { Channel, ConsumeMessage } from "amqplib";
 import { metrics } from "../lib/metrics";
 import { dlqName, retryExchangeName, RETRY_DELAYS_MS } from "./topology";
+import { track } from "../lib/inFlight";
 
 /** Throw this for messages that can never succeed: they skip retries. */
 export class PermanentError extends Error {}
@@ -48,18 +49,47 @@ export interface MqClient {
 
 const errorText = (err: unknown) => String((err as any)?.message ?? err).slice(0, 500);
 
+// Live subscriptions, so shutdown can cancel them (step 6.2).
+const subscriptions = new Map<string, { channel: Channel; consumerTag: string }>();
+let stopping = false;
+
+/**
+ * Graceful shutdown: stop taking new messages. Messages already received
+ * keep running (see lib/inFlight waitForIdle); unacked ones go back to the
+ * queue when the channel closes.
+ */
+export async function stopConsumers(): Promise<void> {
+  stopping = true;
+  const subs = [...subscriptions.entries()];
+  subscriptions.clear();
+  await Promise.all(
+    subs.map(async ([name, { channel, consumerTag }]) => {
+      try {
+        await channel.cancel(consumerTag);
+        console.info(`[${name}] stopped consuming`);
+      } catch (err) {
+        console.error(`[${name}] cancel failed (channel closed?):`, errorText(err));
+      }
+    }),
+  );
+}
+
 export async function startConsumer<T = any>(mq: MqClient, opts: ConsumerOptions<T>): Promise<void> {
   const start = async () => {
+    if (stopping) return;
     const channel = await mq.getChannel();
     await channel.prefetch(opts.prefetch ?? 1);
-    await channel.consume(opts.queue, (msg) => {
+    const { consumerTag } = await channel.consume(opts.queue, (msg) => {
       if (!msg) {
         console.warn(`[${opts.name}] Consumer cancelled by RabbitMQ. Triggering reconnect...`);
         mq.forceReconnect?.();
         return;
       }
-      void handleMessage(mq, channel, msg, opts);
+      track(handleMessage(mq, channel, msg, opts)).catch((err) =>
+        console.error(`[${opts.name}] message handling crashed:`, errorText(err)),
+      );
     });
+    subscriptions.set(opts.name, { channel, consumerTag });
     console.info(`[${opts.name}] consuming ${opts.queue}`);
   };
   // Re-subscribe on the new channel after a reconnect. The topology is

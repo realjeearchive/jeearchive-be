@@ -33,6 +33,7 @@ import { database } from "./lib/database";
 import { httpMetricsMiddleware, metricsHandler, METRICS_PATH, startMetricsLogger } from "./lib/metrics";
 import { bodyParsers, bodyErrorHandler, securityHeaders } from "./middlewares/security";
 import { assertEncryptionKey } from "./utils/encryption";
+import { closeHttpServer, closeSharedClients, installShutdown, isShuttingDown } from "./lib/shutdown";
 
 // Refuse to start without the response-encryption key (step 2.7).
 try {
@@ -78,6 +79,7 @@ app.get("/ready", function (req: Request, res: Response) {
   const checks = {
     redis: isRedisReady(),
     rabbitmq: rabbitMQClient.isConnected(),
+    notShuttingDown: !isShuttingDown(),
   };
   const ready = Object.values(checks).every(Boolean);
   res.status(ready ? 200 : 503).json({
@@ -120,9 +122,16 @@ app.use(bodyErrorHandler);
 // 4. SERVER STARTUP & PORT BINDING
 // ==========================================
 // Bind to port immediately so Render health checks pass without timing out
-app.listen(Number(port), "0.0.0.0", () => {
+const server = app.listen(Number(port), "0.0.0.0", () => {
   console.info(`   API Server is running on port ${port}`);
 });
+
+// Graceful shutdown (step 6.2): /ready turns 503, open requests finish
+// (up to SHUTDOWN_GRACE_SEC), then connections close.
+installShutdown("API", [
+  ["finish open requests", (deadline) => closeHttpServer(server, deadline)],
+  ...closeSharedClients(),
+]);
 
 const initializeServices = async () => {
   // Redis connects on its own (lib/redis.ts, retries until reachable);
