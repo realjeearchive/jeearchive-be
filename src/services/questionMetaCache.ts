@@ -93,6 +93,9 @@ export class QuestionMetaCache {
   // Dashboard lookups (step 4.2). null = not in the DB (e.g. deleted).
   private questionSubjects = new Lru<string | null>(MAX_QUESTION_SUBJECTS);
   private chapterInfo = new Lru<{ name: string; subject: string | null } | null>(MAX_CHAPTERS);
+  // Questions per subject name (dashboard "x / N solved"). One query per
+  // process until an admin change or ENTRY_TTL_MS.
+  private subjectCounts: Entry<Record<string, number>> | null = null;
   private version: string | null = null;
   private checkedAt = 0;
   /** DB loads done (for metrics/tests). */
@@ -120,6 +123,7 @@ export class QuestionMetaCache {
     this.questions.clear();
     this.questionSubjects.clear();
     this.chapterInfo.clear();
+    this.subjectCounts = null;
   }
 
   /** All questions of a paper (what test grading needs). */
@@ -203,6 +207,30 @@ export class QuestionMetaCache {
       }
     }
     return out;
+  }
+
+  /**
+   * Number of questions per subject name, e.g. { Physics: 5494 }. Before,
+   * the dashboard read subjects.totalQuestion, which no code ever updated
+   * (0 on a fresh DB, a hand-set number in production).
+   */
+  async subjectQuestionCounts(now = Date.now()): Promise<Record<string, number>> {
+    await this.checkVersion(now);
+    if (this.subjectCounts && now - this.subjectCounts.at <= ENTRY_TTL_MS) return this.subjectCounts.value;
+    this.loads++;
+    const [groups, subjects] = await Promise.all([
+      this.db.questions.groupBy({ by: ["subjectId"], _count: { _all: true } }),
+      this.db.subjects.findMany({ select: { id: true, name: true } }),
+    ]);
+    const nameOf = new Map(subjects.map((s: any) => [s.id, String(s.name)]));
+    const value: Record<string, number> = {};
+    for (const s of subjects) value[String(s.name)] = 0;
+    for (const g of groups as any[]) {
+      const name = nameOf.get(g.subjectId);
+      if (name) value[name] = (value[name] ?? 0) + (g._count?._all ?? 0);
+    }
+    this.subjectCounts = { value, at: now };
+    return value;
   }
 
   /**

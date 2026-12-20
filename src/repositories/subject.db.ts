@@ -39,20 +39,14 @@ class Subject {
 
    async readingAllSubjects(): Promise<Record<string , any>> {
       try {
-         const allSubjectInDb = await this.db.subjects.findMany({
-            select: {
-               name: true,
-               totalQuestion: true
-            }
-         });
+         // totalQuestion is counted from the questions (cached). The
+         // subjects.totalQuestion column was never updated by any code.
+         const { questionMetaCache } = await import("../services/questionMetaCache");
+         const counts = await questionMetaCache.subjectQuestionCounts();
 
          const subjectList: Record<string, any> = {};
-
-         for (let i = 0; i < allSubjectInDb.length; i++) {
-            subjectList[allSubjectInDb[i].name] = {
-               name: allSubjectInDb[i].name,
-               totalQuestion: allSubjectInDb[i].totalQuestion,
-            };
+         for (const [name, totalQuestion] of Object.entries(counts)) {
+            subjectList[name] = { name, totalQuestion };
          }
 
          return subjectList;
