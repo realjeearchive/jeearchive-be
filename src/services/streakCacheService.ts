@@ -2,6 +2,64 @@ import redisManager from "../lib/redisManager";
 import { database } from "../lib/database";
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
 import { MAIN_EXCHANGE, ROUTING_KEYS } from "../rabbitmq/topology";
+import { RedisScript } from "../lib/redisScript";
+
+// Step 5.2: every streak update is one Lua script. Before, each was
+// "HGETALL, compute in Node, HSET", so two updates at the same moment
+// lost one (e.g. two first answers of the day counted once), and opening
+// the streak card while an answer was saved could write the old day back.
+const STREAK_TTL_SEC = 2 * 24 * 60 * 60; // inactive for 2 days: rebuilt from the DB
+
+const READ_FIELDS = `
+local d = redis.call("HMGET", KEYS[1], "currentStreak", "maxStreak", "questionsToday", "lastActiveDate")
+local cur = tonumber(d[1]) or 0
+local mx = tonumber(d[2]) or 0
+local qt = tonumber(d[3]) or 0
+local last = d[4] or ""
+`;
+
+// ARGV: today, yesterday. Returns {-1} if missing, else {1, cur, max, today's count, last, resetFired}.
+const STATUS = new RedisScript(`
+if redis.call("EXISTS", KEYS[1]) == 0 then return {-1} end
+${READ_FIELDS}
+local reset = 0
+if last ~= ARGV[1] then
+  qt = 0
+  if last ~= ARGV[2] and cur > 0 then
+    cur = 0
+    reset = 1
+  end
+  redis.call("HSET", KEYS[1], "currentStreak", tostring(cur), "questionsToday", "0", "lastActiveDate", last)
+end
+return {1, cur, mx, qt, last, reset}
+`);
+
+// ARGV: today, yesterday, count, ttl. Returns {-1} if missing, else {changed, cur, max}.
+const INCREMENT = new RedisScript(`
+if redis.call("EXISTS", KEYS[1]) == 0 then return {-1} end
+${READ_FIELDS}
+local changed = 0
+if last == ARGV[1] then
+  redis.call("HINCRBY", KEYS[1], "questionsToday", tonumber(ARGV[3]))
+else
+  if last == ARGV[2] then cur = cur + 1 else cur = 1 end
+  if cur > mx then mx = cur end
+  redis.call("HSET", KEYS[1], "currentStreak", tostring(cur), "maxStreak", tostring(mx), "questionsToday", ARGV[3], "lastActiveDate", ARGV[1])
+  changed = 1
+end
+redis.call("EXPIRE", KEYS[1], tonumber(ARGV[4]))
+return {changed, cur, mx}
+`);
+
+// Writes the DB state only if no one else created the key meanwhile
+// (a concurrent rebuild used to overwrite a just-counted answer).
+// ARGV: cur, max, questionsToday, last, ttl. Returns 1 if written.
+const HYDRATE = new RedisScript(`
+if redis.call("EXISTS", KEYS[1]) == 1 then return 0 end
+redis.call("HSET", KEYS[1], "currentStreak", ARGV[1], "maxStreak", ARGV[2], "questionsToday", ARGV[3], "lastActiveDate", ARGV[4])
+redis.call("EXPIRE", KEYS[1], tonumber(ARGV[5]))
+return 1
+`);
 
 export interface StreakStatus {
   currentStreak: number;
@@ -24,7 +82,8 @@ class StreakCacheService {
     return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
   }
 
-  private async hydrateFromDB(studentId: string): Promise<StreakStatus> {
+  /** Returns the DB state, and whether it was written (false: the key already existed). */
+  private async hydrateFromDB(studentId: string): Promise<StreakStatus & { written: boolean }> {
     const profile = await database.studentProfile.findUnique({
       where: { id: studentId },
       select: { streak: true, maximumStreak: true }
@@ -76,62 +135,39 @@ class StreakCacheService {
     // Save to Redis
     const key = `${this.STREAK_PREFIX}${studentId}`;
     const redisClient = redisManager.getDashboardRedis(studentId);
-    await redisClient.hSet(key, {
-      currentStreak: status.currentStreak.toString(),
-      maxStreak: status.maxStreak.toString(),
-      questionsToday: status.questionsToday.toString(),
-      lastActiveDate: status.lastActiveDate
-    });
     // Expire after 2 days to keep Redis clean, it will rehydrate if needed
-    await redisClient.expire(key, 2 * 24 * 60 * 60);
+    const written = Number(await HYDRATE.run(redisClient, [key], [
+      status.currentStreak, status.maxStreak, status.questionsToday, status.lastActiveDate, STREAK_TTL_SEC,
+    ])) === 1;
 
-    return status;
+    return { ...status, written };
   }
 
   public async getStreakStatus(studentId: string): Promise<StreakStatus> {
     const key = `${this.STREAK_PREFIX}${studentId}`;
     const redisClient = redisManager.getDashboardRedis(studentId);
-    const exists = await redisClient.exists(key);
 
-    if (!exists) {
-      return this.hydrateFromDB(studentId);
-    }
-
-    const data = await redisClient.hGetAll(key);
-    
-    // Check if a new day has started
-    const todayStr = this.getTodayStr();
-    const yesterdayStr = this.getYesterdayStr();
-    
-    let currentStreak = parseInt(data.currentStreak || "0", 10);
-    const maxStreak = parseInt(data.maxStreak || "0", 10);
-    let questionsToday = parseInt(data.questionsToday || "0", 10);
-    let lastActiveDate = data.lastActiveDate || "";
-
-    if (lastActiveDate !== todayStr) {
-      questionsToday = 0; // Reset for the new day
-      if (lastActiveDate !== yesterdayStr) {
-        // If they missed yesterday, streak is broken
-        if (currentStreak > 0) {
-          currentStreak = 0;
-          this.fireResetEvent(studentId);
-        }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r: any[] = await STATUS.run(redisClient, [key], [this.getTodayStr(), this.getYesterdayStr()]);
+      if (Number(r[0]) !== -1) {
+        // New day and yesterday was missed: the streak broke (DB fixed via the queue).
+        if (Number(r[5]) === 1) this.fireResetEvent(studentId);
+        return {
+          currentStreak: Number(r[1]),
+          maxStreak: Number(r[2]),
+          questionsToday: Number(r[3]),
+          lastActiveDate: String(r[4] ?? ""),
+        };
       }
-      
-      // Update Redis to reflect the start of a new day for this user
-      await redisClient.hSet(key, {
-        currentStreak: currentStreak.toString(),
-        questionsToday: "0",
-        lastActiveDate: lastActiveDate // don't change lastActiveDate until they solve a question
-      });
+      const hydrated = await this.hydrateFromDB(studentId);
+      if (hydrated.written) {
+        const { written, ...status } = hydrated;
+        return status;
+      }
+      // Someone else built it a moment ago: read theirs.
     }
-
-    return {
-      currentStreak,
-      maxStreak,
-      questionsToday,
-      lastActiveDate
-    };
+    const { written, ...status } = await this.hydrateFromDB(studentId);
+    return status;
   }
 
   private fireResetEvent(studentId: string) {
@@ -155,49 +191,17 @@ class StreakCacheService {
   public async incrementActivity(studentId: string, count: number = 1): Promise<void> {
     const key = `${this.STREAK_PREFIX}${studentId}`;
     const redisClient = redisManager.getDashboardRedis(studentId);
-    const exists = await redisClient.exists(key);
+    const args = [this.getTodayStr(), this.getYesterdayStr(), count, STREAK_TTL_SEC];
 
-    if (!exists) {
+    let r: any[] = await INCREMENT.run(redisClient, [key], args);
+    if (Number(r[0]) === -1) {
       await this.hydrateFromDB(studentId);
+      r = await INCREMENT.run(redisClient, [key], args);
+      if (Number(r[0]) === -1) throw new Error(`streak key for ${studentId} vanished during an update`);
     }
 
-    const data = await redisClient.hGetAll(key);
-    const todayStr = this.getTodayStr();
-    const yesterdayStr = this.getYesterdayStr();
-    
-    let currentStreak = parseInt(data.currentStreak || "0", 10);
-    let maxStreak = parseInt(data.maxStreak || "0", 10);
-    let questionsToday = parseInt(data.questionsToday || "0", 10);
-    const lastActiveDate = data.lastActiveDate || "";
-
-    if (lastActiveDate === todayStr) {
-      // Already active today, just increment questions
-      questionsToday += count;
-      await redisClient.hIncrBy(key, "questionsToday", count);
-    } else {
-      // First question(s) of the day!
-      questionsToday = count;
-      
-      if (lastActiveDate === yesterdayStr) {
-        currentStreak++;
-      } else {
-        currentStreak = 1;
-      }
-
-      if (currentStreak > maxStreak) {
-        maxStreak = currentStreak;
-      }
-
-      await redisClient.hSet(key, {
-        currentStreak: currentStreak.toString(),
-        maxStreak: maxStreak.toString(),
-        questionsToday: questionsToday.toString(),
-        lastActiveDate: todayStr
-      });
-      
-      // Fire RabbitMQ event to sync this to DB asynchronously
-      this.fireUpdateEvent(studentId, currentStreak, maxStreak);
-    }
+    // First answer of the day: sync the new streak to the DB asynchronously.
+    if (Number(r[0]) === 1) this.fireUpdateEvent(studentId, Number(r[1]), Number(r[2]));
   }
 }
 
