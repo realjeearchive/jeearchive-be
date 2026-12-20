@@ -1,0 +1,33 @@
+# HTTPS in front of the two API copies (plan step 9.1).
+{
+	servers {
+		# Who may set X-Forwarded-For. Default: only the VM itself, so a
+		# client can't fake its IP; Caddy writes the real one and the API's
+		# rate limits (trust proxy = 1 hop) see each student separately.
+		# If the DNS record is proxied by Cloudflare (orange cloud), set
+		# TRUSTED_PROXIES to Cloudflare's IP ranges (see README).
+		trusted_proxies static {$TRUSTED_PROXIES}
+	}
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy api1:10000 api2:10000 {
+		lb_policy round_robin
+		# A copy that is restarting refuses connections: try the other.
+		lb_try_duration 10s
+		lb_try_interval 250ms
+		# Only send traffic to a copy whose Redis + RabbitMQ are connected.
+		health_uri /ready
+		health_interval 5s
+		health_timeout 3s
+		fail_duration 10s
+	}
+
+	log {
+		output stdout
+		format console
+		level WARN
+	}
+}

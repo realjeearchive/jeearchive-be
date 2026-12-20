@@ -1,0 +1,141 @@
+# =================================================================
+# Production stack on one VM (plan step 9.1). See deploy/README.md.
+#
+#   caddy     HTTPS (automatic Let's Encrypt) → api1 / api2
+#   api1/2    two copies of the API, so a deploy or crash causes no downtime
+#   worker    every background job in one process (step 6.1)
+#   valkey    Redis-compatible; AOF on (answers survive a restart)
+#   rabbitmq  the job queue; durable queues on a volume
+#   migrate   one-off: `docker compose --profile tools run --rm migrate`
+#
+# The database stays on TiDB Cloud (DATABASE_URL in .env.app).
+# Only ports 80/443 are published; everything else is on the private network.
+# =================================================================
+name: jeearchive
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-app: &app
+  image: jeearchive-be:${TAG:-latest}
+  build: { context: .., dockerfile: Dockerfile }
+  restart: unless-stopped
+  logging: *logging
+  env_file: [.env.app]
+  stop_grace_period: 35s # SHUTDOWN_GRACE_SEC (25) + margin
+  environment: &appenv
+    NODE_ENV: production
+    SENTRY_RELEASE: ${TAG:-}
+    REDIS_HOST: redis://default:${VALKEY_PASSWORD:?set VALKEY_PASSWORD in deploy/.env}@valkey:6379
+    QUESTION_STORE_REDIS_URL: redis://default:${VALKEY_PASSWORD}@valkey:6379
+    RABBITMQ_CONNECTION: amqp://${RABBITMQ_USER:-jee}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in deploy/.env}@rabbitmq:5672
+  depends_on:
+    valkey: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+
+x-api: &api
+  <<: *app
+  environment:
+    <<: *appenv
+    PORT: "10000"
+    NODE_OPTIONS: --max-old-space-size=${API_HEAP_MB:-384}
+  mem_limit: ${API_MEM:-512m}
+  # Ready = Redis + RabbitMQ connected; deploy.sh waits for this.
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:10000/ready"]
+    interval: 10s
+    timeout: 5s
+    start_period: 40s
+    retries: 3
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in deploy/.env}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+    depends_on: [api1, api2]
+
+  api1: *api
+  api2: *api
+
+  worker:
+    <<: *app
+    command: ["node", "dist/worker/index.js"]
+    environment:
+      <<: *appenv
+      WORKER_PORT: "10001"
+      NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-384}
+    mem_limit: ${WORKER_MEM:-512m}
+
+  migrate:
+    <<: *app
+    profiles: [tools]
+    restart: "no"
+    command: ["npx", "prisma", "migrate", "deploy"]
+    depends_on: []
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    logging: *logging
+    # AOF, fsync every second: at most ~1 s of writes lost on a crash.
+    # noeviction: autosave keys have a TTL, so an LRU policy could drop
+    # students' answers when memory is full. Better to fail loudly.
+    command:
+      - valkey-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - ${VALKEY_MAXMEMORY:-384mb}
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${VALKEY_PASSWORD}
+    volumes: [valkey_data:/data]
+    mem_limit: ${VALKEY_MEM:-512m}
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$VALKEY_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+
+  rabbitmq:
+    image: rabbitmq:3.13-alpine
+    # The data directory is named after the hostname: keep it fixed, or a
+    # recreated container would start with empty queues.
+    hostname: rabbitmq
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-jee}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/conf.d/90-jeearchive.conf:ro
+    mem_limit: ${RABBITMQ_MEM:-512m}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 15s
+      timeout: 10s
+      start_period: 30s
+      retries: 5
+
+volumes:
+  caddy_data:
+  caddy_config:
+  valkey_data:
+  rabbitmq_data:

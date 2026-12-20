@@ -296,6 +296,10 @@ sequenceDiagram
 - `npm run typecheck`: `tsc` for the app and the tests.
 - CI (`.github/workflows/ci.yml`) runs all of the above plus `npm audit --omit=dev --audit-level=critical` on every push to `main` and every pull request.
 
+## 🖥️ Hosting
+
+Production runs on Railway (API + one worker, Valkey, RabbitMQ; see `MOVE_TO_DEVJEEARCHIVE.md` locally). `deploy/` is a tested alternative: the whole stack on one VM with Docker Compose and Caddy (HTTPS), with no-downtime deploys. Instructions in [deploy/README.md](deploy/README.md).
+
 ## 🚨 Error tracking and alerts
 
 - Set `SENTRY_DSN` (free Sentry project) on the API and the worker. Crashes, unhandled rejections and every `console.error` line are reported, grouped by message and at most once per 10 minutes each, with no request data and emails masked. Off (nothing loaded) without it.

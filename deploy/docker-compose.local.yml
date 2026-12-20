@@ -1,0 +1,18 @@
+# Try the production stack on a laptop (plan step 9.1), with MariaDB in
+# place of TiDB and plain HTTP on http://localhost:8080:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml up -d --build
+# deploy/.env needs API_DOMAIN=:80; deploy/.env.app needs
+# DATABASE_URL=mysql://root:pw@db:3306/jee and DB_DRIVER=tcp.
+services:
+  caddy:
+    ports: !override ["8080:80"]
+  db:
+    image: mariadb:11
+    environment: { MARIADB_ROOT_PASSWORD: pw, MARIADB_DATABASE: jee }
+    ports: ["127.0.0.1:33070:3306"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 20
+  migrate:
+    depends_on: { db: { condition: service_healthy } }

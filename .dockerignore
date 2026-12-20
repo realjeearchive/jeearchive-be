@@ -24,3 +24,5 @@ docker-compose.test.yml
 vitest*.config.ts
 tsconfig.test.json
 scripts/loadtest/
+# VM deploy kit (step 9.1): not part of the image
+deploy/

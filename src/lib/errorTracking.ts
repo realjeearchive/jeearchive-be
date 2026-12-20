@@ -63,7 +63,7 @@ export function initErrorTracking(service: string) {
   sentry.init({
     dsn,
     environment: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || "development",
-    release: process.env.RAILWAY_GIT_COMMIT_SHA || undefined,
+    release: process.env.SENTRY_RELEASE || process.env.RAILWAY_GIT_COMMIT_SHA || undefined,
     serverName: service,
     // Collect nothing about users or requests.
     dataCollection: { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false },
