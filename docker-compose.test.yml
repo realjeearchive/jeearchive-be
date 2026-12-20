@@ -1,0 +1,34 @@
+# Test stack for `npm run test:integration` (step 8.1). Local only, no data kept.
+#   docker compose -f docker-compose.test.yml up -d --wait
+#   npm run test:integration
+#   docker compose -f docker-compose.test.yml down
+# MariaDB stands in for TiDB: both run the migrations (MySQL 8 can't, it lacks
+# CREATE INDEX IF NOT EXISTS). Ports are unusual on purpose, to avoid clashing
+# with anything else running on the machine.
+services:
+  test-db:
+    image: mariadb:11
+    environment:
+      MARIADB_ROOT_PASSWORD: pw
+      MARIADB_DATABASE: jee
+    ports: ["33069:3306"]
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 60
+  test-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["63799:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+  test-rabbitmq:
+    image: rabbitmq:3-alpine
+    ports: ["56720:5672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 3s
+      retries: 40

@@ -107,7 +107,7 @@ const MARK_FLUSHED = new RedisScript(`
 if redis.call("EXISTS", KEYS[1]) == 0 then return 0 end
 local cur = tonumber(redis.call("HGET", KEYS[1], "flushedSeq") or "0")
 local seq = tonumber(ARGV[1])
-if seq > cur then redis.call("HSET", KEYS[1], "flushedSeq", seq) end
+if seq > cur then redis.call("HSET", KEYS[1], "flushedSeq", seq) else seq = cur end
 redis.call("HSET", KEYS[1], "flushedAt", ARGV[2])
 if seq >= tonumber(redis.call("HGET", KEYS[1], "seq") or "0") then return 1 end
 return 0

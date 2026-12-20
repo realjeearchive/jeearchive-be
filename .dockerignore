@@ -17,3 +17,9 @@ rabbitmq-data/
 
 .env
 .env.*
+# Tests and CI are not part of the image (step 8.1)
+test/
+.github/
+docker-compose.test.yml
+vitest*.config.ts
+tsconfig.test.json

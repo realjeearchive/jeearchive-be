@@ -283,6 +283,19 @@ sequenceDiagram
 
 ---
 
+## 🧪 Tests
+
+- `npm test`: unit tests (evaluator, rate limiter, access tokens). Nothing to start.
+- `npm run test:integration`: autosave, token rotation and the full test flow (real API + worker processes, including a worker crash), against a local MariaDB/Redis/RabbitMQ stack:
+  ```bash
+  npm run test:stack:up
+  npm run test:integration
+  npm run test:stack:down
+  ```
+  The tests refuse to run if any database, Redis or RabbitMQ URL is not local.
+- `npm run typecheck`: `tsc` for the app and the tests.
+- CI (`.github/workflows/ci.yml`) runs all of the above plus `npm audit --omit=dev --audit-level=critical` on every push to `main` and every pull request.
+
 ## 👥 Team
 
 This project is built by a team of three:

@@ -10,7 +10,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "vitest run",
+    "test:integration": "vitest run -c vitest.integration.config.ts",
+    "test:stack:up": "docker compose -f docker-compose.test.yml up -d --wait",
+    "test:stack:down": "docker compose -f docker-compose.test.yml down",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "build": "npx prisma generate && tsc",
     "prisma": "npx prisma generate",
     "start:prod": "node dist/server.js",
@@ -62,6 +66,7 @@
   },
   "devDependencies": {
     "concurrently": "^9.2.5",
-    "ts-node": "^10.9.2"
+    "ts-node": "^10.9.2",
+    "vitest": "^3.2.7"
   }
 }

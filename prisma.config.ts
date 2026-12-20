@@ -14,6 +14,8 @@ export default defineConfig({
   },
   
   datasource: {
-    url: process.env.DATABASE_URL_PRODUCTION ?? env('DATABASE_URL')
+    // `||`: an empty DATABASE_URL_PRODUCTION must not hide DATABASE_URL
+    // (same rule as src/lib/database.ts).
+    url: process.env.DATABASE_URL_PRODUCTION || env('DATABASE_URL')
   },
 });

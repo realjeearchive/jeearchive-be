@@ -1,0 +1,66 @@
+# CI (step 8.1): type check, unit tests, dependency audit, and integration
+# tests against MariaDB (TiDB stand-in), Redis and RabbitMQ service containers.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Only for `prisma generate`; nothing connects to it.
+  DATABASE_URL: mysql://build:build@localhost:3306/build
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run typecheck
+      - run: npm test
+      - name: Audit production dependencies (fail on critical)
+        run: npm audit --omit=dev --audit-level=critical
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      test-db:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: pw
+          MARIADB_DATABASE: jee
+        ports: ["33069:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 3s --health-retries 40
+      test-redis:
+        image: redis:7-alpine
+        ports: ["63799:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+      test-rabbitmq:
+        image: rabbitmq:3-alpine
+        ports: ["56720:5672"]
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run test:integration
