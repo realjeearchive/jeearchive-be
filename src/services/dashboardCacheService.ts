@@ -2,7 +2,6 @@ import { cacheService } from "../lib/caching";
 import { analytics } from "../repositories/analytics.db";
 import { user } from "../repositories/user.db";
 import { chapterWiseCacheService } from "./chapterWiseCacheService";
-import { testEvaluation } from "./testEvaluationService";
 import { questionBitmapRegistry } from "./uniqueCountService";
 
 class DashboardCacheService {

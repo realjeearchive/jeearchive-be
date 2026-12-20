@@ -256,7 +256,7 @@ class Analytics {
         timeSpent:          att.timeSpent,
         markedForReview:    att.markedForReview,
         userAnswer:         att.userAnswer,
-        verdict:            att.isCorrect ? "correct" : (att.marksObtained > 0 ? "partial" : (att.isVisited ? "wrong" : "notAnswered")),
+        verdict:            storedVerdict(att),
         marks:              att.marksObtained,
         totalPositiveMarks: q.positiveMarks,
         totalNegativeMarks: q.negativeMarks,
@@ -568,6 +568,19 @@ class Analytics {
 
 
 export const analytics = new Analytics(database);
+
+/**
+ * A saved answer's verdict, with the meaning evaluatePaper gives it (step
+ * 7.4). Before, a visited but unanswered question showed as "wrong" and an
+ * answered one never marked visited as "notAnswered".
+ */
+export function storedVerdict(att: { userAnswer: unknown; isCorrect: boolean; marksObtained: number; status?: string | null }) {
+  const ua = att.userAnswer;
+  const answered = (Array.isArray(ua) && ua.length > 0) || (ua == null && att.status === "answered");
+  if (!answered) return "unattempted";
+  if (att.isCorrect) return "correct";
+  return att.marksObtained > 0 ? "partial" : "wrong";
+}
 
 // ════════════════════════════════════════════════════════════════════════════
 // Bulk upserts for persistTestAnalytics (step 3.3). Column names are fixed

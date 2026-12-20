@@ -368,7 +368,7 @@ class TestStatus {
   async getOwnedTest(testId: string, studentId: string) {
     const test = await this.db.testStatus.findUnique({
       where: { id: testId },
-      select: { id: true, studentId: true, paperId: true, status: true },
+      select: { id: true, studentId: true, paperId: true, status: true, timeLeft: true },
     });
     return test && test.studentId === studentId ? test : null;
   }

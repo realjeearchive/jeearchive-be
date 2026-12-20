@@ -273,8 +273,14 @@ class TestController {
         },
       );
 
+      // The time left the report uses must be the one completeTest stores
+      // (the worker rebuilds the report from it; step 7.4).
+      const validTimeLeft =
+        typeof timeLeft === "number" && Number.isFinite(timeLeft) && timeLeft >= 0 ? Math.floor(timeLeft) : null;
+
       const details: updatingDetails = {
         ...req.body,
+        timeLeft: validTimeLeft ?? test.timeLeft,
         testId,
         userId,
         paperId: test.paperId,

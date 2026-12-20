@@ -37,7 +37,8 @@ const SELECT = {
   chapterId: true,
   subjects: { select: { name: true } },
   chapters: { select: { id: true, name: true } },
-  papers: { select: { exam: { select: { name: true } } } },
+  // totalDuration: real time used in the test report (step 7.4).
+  papers: { select: { totalDuration: true, exam: { select: { name: true } } } },
 } as const;
 
 export type QuestionMeta = {
@@ -51,7 +52,7 @@ export type QuestionMeta = {
   chapterId: string | null;
   subjects: { name: string };
   chapters: { id: string; name: string } | null;
-  papers: { exam: { name: string } } | null;
+  papers: { totalDuration: number | null; exam: { name: string } } | null;
 };
 
 type Entry<T> = { value: T; at: number };
