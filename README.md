@@ -205,6 +205,7 @@ Heavy tasks are offloaded to **RabbitMQ**.
 - **Queues Utilized**: `email_queue`, `emailAdding_queue`, `streak_update_queue`, `submitChapterAttempt_queue`, `testEvalution_queue`, `updateTestDetails_queue`.
 - **Producers**: The API services publish messages to specific exchanges.
 - **Consumers (Workers)**: one worker process, `src/worker/index.ts` (`npm run start:prod:worker`), runs every consumer and timer. `WORKERS=eval,email,...` picks a subset (jobs: `eval`, `autosave`, `practice`, `email`, `emailAdd`, `watchdog`), so a busy job can get its own service later. The old per-worker scripts (`start:prod:worker:email`, ...) still work: each starts the same file with one job.
+- **Build & deploy**: one Docker image for both roles (`Dockerfile`: `npm ci`, TypeScript build, dev dependencies pruned, runs as the non-root `node` user). Default command is the API (`node dist/server.js`); run the worker with `node dist/worker/index.js`. `dist/` is build output and is not committed. On SIGTERM both finish work in progress (up to `SHUTDOWN_GRACE_SEC`, default 25 s) before exiting; on Railway set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` so it waits that long.
 
 ```mermaid
 graph TD
