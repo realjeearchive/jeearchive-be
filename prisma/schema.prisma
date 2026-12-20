@@ -149,17 +149,17 @@ enum BannerType {
 // ==========================================
 
 model user {
-  id              String          @id @default(uuid())
+  id              String           @id @default(uuid())
   name            String
-  email           String          @unique
-  type            UserType        @default(Student)
-  password        String          @unique
+  email           String           @unique
+  type            UserType         @default(Student)
+  password        String           @unique
   // Legacy single refresh token (before step 1.7). Still accepted once and
   // migrated to refreshSession; drop after the 30-day grace period.
-  refersh_token   String?         @unique @db.VarChar(512)
-  lastVisited     DateTime        @default(now())
-  created_at      DateTime        @default(now())
-  is_verified     Boolean         @default(false)
+  refersh_token   String?          @unique @db.VarChar(512)
+  lastVisited     DateTime         @default(now())
+  created_at      DateTime         @default(now())
+  is_verified     Boolean          @default(false)
   student_profile studentProfile?
   refreshSessions refreshSession[]
 }
@@ -278,6 +278,8 @@ model papers {
   questions   questions[]
   testSession testStatus[]
   globalStats PaperGlobalStats?
+
+  legacyMarkingSchemes paperMarkingScheme[]
 }
 
 // ==========================================
@@ -692,9 +694,25 @@ model bookmarkedQuestion {
   @@unique([studentId, questionId])
 }
 
+/// Legacy (step 7.2): per-paper marking scheme. Its API was removed in June
+/// 2026 and nothing reads it; marks come from each question. The table is
+/// declared only so no migration drops rows that may still exist in it.
+model paperMarkingScheme {
+  id            String       @id @default(uuid())
+  paperId       String
+  questionType  questionType
+  positiveMarks Int
+  negativeMarks Int
+  isPartial     Boolean      @default(false)
+
+  paper papers @relation(fields: [paperId], references: [id], onDelete: Cascade)
+
+  @@unique([paperId, questionType])
+}
+
 model Email {
-  id    String @id @default(uuid())
-  email String @unique
+  id            String  @id @default(uuid())
+  email         String  @unique
   isEmailSended Boolean @default(false)
 }
 
@@ -714,7 +732,7 @@ model broadcastNotification {
   createdBy      String?
   sendEmail      Boolean           @default(true)
   emailDone      Boolean           @default(false)
-  emailCursor    String?           // id of the last user emailed (users go in id order)
+  emailCursor    String? // id of the last user emailed (users go in id order)
   emailSent      Int               @default(0)
   emailFailed    Int               @default(0)
   emailDay       String?           @db.VarChar(10) // UTC date of emailSentToday
@@ -728,7 +746,7 @@ model broadcastNotification {
 model userNotifications {
   id            String            @id @default(uuid())
   content       String            @db.Text
-  subject       String 
+  subject       String
   studentId     String
   created_at    DateTime          @default(now())
   sendingMedium Json
