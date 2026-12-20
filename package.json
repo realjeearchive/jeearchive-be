@@ -14,6 +14,8 @@
     "test:integration": "vitest run -c vitest.integration.config.ts",
     "test:stack:up": "docker compose -f docker-compose.test.yml up -d --wait",
     "test:stack:down": "docker compose -f docker-compose.test.yml down",
+    "loadtest:seed": "npx ts-node scripts/loadtest/seed.ts",
+    "loadtest": "npx ts-node --transpile-only scripts/loadtest/run.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "build": "npx prisma generate && tsc",
     "prisma": "npx prisma generate",

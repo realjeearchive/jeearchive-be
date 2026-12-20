@@ -296,6 +296,19 @@ sequenceDiagram
 - `npm run typecheck`: `tsc` for the app and the tests.
 - CI (`.github/workflows/ci.yml`) runs all of the above plus `npm audit --omit=dev --audit-level=critical` on every push to `main` and every pull request.
 
+## 📈 Load test
+
+`scripts/loadtest/` simulates students taking a test the way the frontend does: log in, start a paper, open it, autosave the changed answers every 2 minutes, reload and check every saved answer is there, submit, and wait for the stored report. Run it against a **local or staging** API, never production.
+
+```bash
+# 1. Test accounts + a 75-question paper (refuses a non-local DB unless LOADTEST_TARGET=staging)
+LOADTEST_PASSWORD=... DATABASE_URL=... npm run loadtest:seed
+# 2. 300 students for 20 minutes (defaults)
+BASE_URL=https://<staging-api> LOADTEST_PASSWORD=... ENCRYPTION_KEY=<the API's key> npm run loadtest
+```
+
+Knobs: `STUDENTS`, `DURATION_MIN`, `SAVE_EVERY_SEC`, `CHANGES_PER_SAVE`, `RAMP_SEC`, `P95_LIMIT_MS`. It exits non-zero unless: `/update` p95 < 500 ms, 0 lost answers, 0 × 429, 0 × 5xx, every submit done and every stored report built and matching. It prints the time window to read the TiDB RU and Railway graphs for.
+
 ## 👥 Team
 
 This project is built by a team of three:
