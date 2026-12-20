@@ -399,6 +399,13 @@ model testQuestionAttemptStatus {
   testQuestionAttempt studentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@unique([questionId, testStatusId])
+  // Step 7.3: "your attempts at this question" (question detail, practice
+  // history) filtered a student's every row before.
+  @@index([studentId, questionId])
+  // Opening / autosaving / submitting a test. Same name as the index the
+  // database makes for the testStatusId foreign key, so it is only created
+  // where that index is missing.
+  @@index([testStatusId], map: "testQuestionAttemptStatus_testStatusId_fkey")
 }
 
 model chapterWiseQuestionAttemptStatus {
