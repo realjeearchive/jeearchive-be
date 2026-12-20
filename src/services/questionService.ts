@@ -1,7 +1,7 @@
 import { question } from "../repositories/question.db";
 import { optionsStoring, questionParameters } from "../types/questions.types";
 import { imageUpload } from "./imageService";
-import { questionType } from "@prisma/client";
+import { questionFormatFor } from "./questionFormat";
 import { randomUUID } from "crypto";
 import { Subject } from "../utils/chapter";
 
@@ -32,27 +32,7 @@ class QuestionCreating {
       throw new Error(`Invalid or missing subject: "${subjectName}"`);
     }
 
-    if (payload.question.en.comprehension != null) {
-      typeOfQuestion = "comprehension";
-    }
-
-    let questionFormat: questionType;
-    if (typeOfQuestion === "mcq") {
-      questionFormat =
-        payload.question.en.comprehension != null
-          ? questionType.ComprehensionSingleCorrect
-          : questionType.SingleCorrect;
-    } else if (typeOfQuestion === "mcqm") {
-      questionFormat =
-        payload.question.en.comprehension != null
-          ? questionType.ComprehensionMultiCorrect
-          : questionType.MultiCorrect;
-    } else {
-      questionFormat =
-        payload.question.en.comprehension != null
-          ? questionType.ComprehensionInteger
-          : questionType.Integer;
-    }
+    const questionFormat = questionFormatFor(typeOfQuestion, payload.question.en.comprehension != null);
 
     const isBonus = payload.isBonus;
     const isOutOfSyllabus = payload.isOutOfSyllabus;

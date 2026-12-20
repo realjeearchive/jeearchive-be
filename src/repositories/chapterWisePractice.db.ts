@@ -135,7 +135,13 @@ class ChapterWisePractice {
     }));
 
     // ── 3. Merge Redis Array into History ──────────────────────────────────────
-    const pendingRedisAttempts = activeRedisAttempts.map((redisAttempt, index) => ({
+    // Redis is read before the DB: if the worker wrote an attempt in between
+    // (usual right after a submit), it is in both. DB rows use the attempt's
+    // id, so drop the Redis copy of anything already in the DB.
+    const inDb = new Set(chapterAttemptsRaw.map((a) => a.id));
+    const pendingRedisAttempts = activeRedisAttempts
+      .filter((redisAttempt: any) => !redisAttempt.attemptId || !inDb.has(redisAttempt.attemptId))
+      .map((redisAttempt, index) => ({
       id: `pending-${questionId}-${redisAttempt.timestamp || Date.now()}-${index}`,
       questionId,
       studentId,
@@ -170,6 +176,10 @@ class ChapterWisePractice {
 
     const dbTestAttempts = dbTestAttemptsRaw.map(attempt => ({
       ...attempt,
+      // The frontend sorts and labels history by created_at; test attempt
+      // rows only have updated_at (written at submit). Without this it
+      // showed "Invalid Date".
+      created_at: attempt.updated_at,
       isPending: false
     }));
 
