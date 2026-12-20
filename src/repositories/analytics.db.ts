@@ -389,7 +389,15 @@ class Analytics {
           Object.values(subjectMap) as { subjectId: string; stats: SubjectStats }[],
           now,
         ));
-        await tx.$executeRaw(overallTotalsUpsert(studentId, report, now));
+        // uniqueTestAttempts = distinct papers completed (step 7.6): +1 only
+        // if no other analyzed test of this student is for the same paper.
+        const [prev] = await tx.$queryRaw<{ n: bigint | number }[]>`
+          SELECT COUNT(*) AS n FROM testStatus o
+          JOIN testStatus t ON t.id = ${testStatusId}
+          WHERE o.studentId = t.studentId AND o.paperId = t.paperId
+            AND o.isAnalyzed = 1 AND o.id <> t.id`;
+        const newPaper = Number(prev?.n ?? 0) === 0;
+        await tx.$executeRaw(overallTotalsUpsert(studentId, report, now, newPaper));
         await tx.$executeRaw(examTotalsUpsert(studentId, report, now));
         return true;
       },
@@ -650,15 +658,20 @@ function totals(report: SummaryReport) {
   };
 }
 
-/** Student's overall running test totals (StudentOverallAnalytics). */
-export function overallTotalsUpsert(studentId: string, report: SummaryReport, now: Date): Prisma.Sql {
+/**
+ * Student's overall running test totals (StudentOverallAnalytics).
+ * testAttempts counts questions attempted; uniqueTestAttempts counts
+ * distinct papers completed (before step 7.6 it also added questions).
+ */
+export function overallTotalsUpsert(studentId: string, report: SummaryReport, now: Date, newPaper = true): Prisma.Sql {
   const { overall } = report;
   const t = totals(report);
+  const papers = newPaper ? 1 : 0;
   return Prisma.sql`
     INSERT INTO StudentOverallAnalytics
       (id, studentId, testAttempts, testTimeSpent, testMarksEarned, testMaxPossible, uniqueTestAttempts, updated_at)
     VALUES (${randomUUID()}, ${studentId}, ${int(overall.totalAttempted)}, ${int(overall.totalTimeTaken)},
-      ${t.marks}, ${t.max}, ${int(overall.totalAttempted)}, ${sqlTime(now)})
+      ${t.marks}, ${t.max}, ${papers}, ${sqlTime(now)})
     ON DUPLICATE KEY UPDATE
       testAttempts = testAttempts + VALUES(testAttempts),
       testTimeSpent = testTimeSpent + VALUES(testTimeSpent),

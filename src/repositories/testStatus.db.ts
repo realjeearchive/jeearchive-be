@@ -47,6 +47,9 @@ class TestStatus {
       const existingTests = await this.gettingAllTestDetails(userId, paperId);
       const latestTest = existingTests[0];
 
+      // "Start" on a paper with an unfinished attempt is a restart: the
+      // unfinished attempt and its answers are deleted (kept on purpose,
+      // step 7.6). Completed attempts are never deleted.
       if (
         latestTest &&
         (latestTest.status === "IN_PROGRESS" || latestTest.status == "PAUSED")

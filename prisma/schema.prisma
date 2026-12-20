@@ -153,7 +153,9 @@ model user {
   name            String
   email           String           @unique
   type            UserType         @default(Student)
-  password        String           @unique
+  // bcrypt hash. Not unique (step 7.6): salted hashes never repeat and
+  // nothing looks a user up by password.
+  password        String
   // Legacy single refresh token (before step 1.7). Still accepted once and
   // migrated to refreshSession; drop after the 30-day grace period.
   refersh_token   String?          @unique @db.VarChar(512)
@@ -442,7 +444,7 @@ model StudentOverallAnalytics {
   testTimeSpent          Int            @default(0)
   testMarksEarned        Float          @default(0.0)
   testMaxPossible        Float          @default(0.0)
-  uniqueTestAttempts     Int            @default(0)
+  uniqueTestAttempts     Int            @default(0) // distinct papers completed (step 7.6)
   updated_at             DateTime       @default(now())
   student                studentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
 }
