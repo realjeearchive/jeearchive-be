@@ -28,7 +28,9 @@ class BackblazeService {
 
       await this.b2.authorize();
 
-      const bucketsResponse = await this.b2.listBuckets();
+      // Ask for the bucket by name (b2_list_buckets with bucketName): a key restricted
+      // to one bucket is refused a plain list of all buckets.
+      const bucketsResponse = await this.b2.getBucket({ bucketName: String(BUCKET_NAME) });
       const bucket = bucketsResponse.data.buckets.find(
         (b: any) => b.bucketName === BUCKET_NAME
       );
