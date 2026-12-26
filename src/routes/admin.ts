@@ -15,6 +15,10 @@ import { RATE_LIMITS } from "../config/rateLimits";
 import { requireAjaxHeader, requireOwnSite } from "../config/cors";
 import { adminAuthController } from "../controllers/adminAuthController";
 import { adminController } from "../controllers/adminController";
+import { adminContentController as content } from "../controllers/adminContentController";
+// Big bodies (a whole paper's JSON) are read only on these routes, after
+// the sign-in checks above them.
+import { uploadBodyParsers } from "../middlewares/security";
 
 const router = Router();
 
@@ -29,5 +33,23 @@ router.post("/auth/logout", requireOwnSite, requireAjaxHeader, adminAuthControll
 router.use(authMiddleware, developerRoleMiddleware, requireAdminMfa, apiLimiter.limit, adminAuditTrail);
 
 router.get("/me", adminController.me);
+
+// Papers and questions (phase 1)
+router.get("/papers", content.listPapers);
+router.post("/papers", content.createPaper);
+router.post("/papers/validate", ...uploadBodyParsers, content.validateQuestions);
+router.get("/papers/:id", content.getPaper);
+router.patch("/papers/:id", content.updatePaper);
+router.post("/papers/:id/status", content.setPaperStatus);
+router.delete("/papers/:id", content.deletePaper);
+router.post("/papers/:id/questions/batch", ...uploadBodyParsers, content.saveQuestionBatch);
+router.post("/papers/:id/questions/clear", content.clearQuestions);
+router.delete("/questions/:id", content.deleteQuestion);
+
+// Chapters (phase 1)
+router.get("/chapters", content.listChapters);
+router.post("/chapters", content.createChapter);
+router.patch("/chapters/:id", content.updateChapter);
+router.post("/chapters/:id/merge", content.mergeChapter);
 
 export const adminRoutes = router;

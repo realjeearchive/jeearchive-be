@@ -12,6 +12,7 @@ import { chapter } from "./chapter.db";
 import { backblaze } from "../lib/s3";
 import { encryptPayload } from "../utils/encryption";
 import { questionMetaCache } from "../services/questionMetaCache";
+import { visibleQuestions } from "../utils/paperVisibility";
 
 class Question {
   private db: PrismaClient;
@@ -210,6 +211,66 @@ class Question {
     return sections;
   }
 
+  /**
+   * The row for one processed question (images already in Backblaze).
+   * Shared by the old upload and the admin batch save (admin phase 1).
+   */
+  public questionCreateData(
+    questionData: questionParameters,
+    paperId: string,
+    questionNumber: number,
+    chapterInformation: Pick<chapters, "id" | "subjectId" | "class">,
+  ) {
+    const optionA = this.getOptionByIdentifier(questionData.options, "A", 0);
+    const optionB = this.getOptionByIdentifier(questionData.options, "B", 1);
+    const optionC = this.getOptionByIdentifier(questionData.options, "C", 2);
+    const optionD = this.getOptionByIdentifier(questionData.options, "D", 3);
+
+    return {
+      id: questionData.id,
+      isOutOfSyllabus: questionData.isOutOfSyllabus,
+      isBonus: questionData.isBonus,
+      positiveMarks: questionData.postiveMarks,
+      negativeMarks: questionData.negativeMarks,
+      paperId: paperId,
+      content: questionData.question,
+      image: questionData.questionImage,
+      comprehensionContent: questionData.comprehension,
+      comprehensionImage: questionData.comprehensionImage,
+      correctAnswer: questionData.correctAnswer,
+      type: questionData.questionType,
+      chapterId: chapterInformation.id,
+      subjectId: chapterInformation.subjectId,
+      class: chapterInformation.class,
+      questionNumber: questionNumber,
+      options: questionData.options
+        ? {
+            create: {
+              optionAtext: optionA?.content ?? "",
+              optionAimage: optionA?.image ?? [],
+              optionBtext: optionB?.content ?? "",
+              optionBimage: optionB?.image ?? [],
+              optionCtext: optionC?.content ?? "",
+              optionCimage: optionC?.image ?? [],
+              optionDtext: optionD?.content ?? "",
+              optionDimage: optionD?.image ?? [],
+            },
+          }
+        : undefined,
+      solution: {
+        create: {
+          text: questionData.explation,
+          image: questionData.explationImage,
+        },
+      },
+    };
+  }
+
+  /** A stored question with its image links filled in, for the admin preview. */
+  public formatForAdmin(q: any) {
+    return this.formatQuestionRecord(q, false);
+  }
+
   // ---------------------------------------------------------
   // 6. Add Single Question
   // ---------------------------------------------------------
@@ -251,50 +312,8 @@ class Question {
         );
       }
 
-      const optionA = this.getOptionByIdentifier(questionData.options, "A", 0);
-      const optionB = this.getOptionByIdentifier(questionData.options, "B", 1);
-      const optionC = this.getOptionByIdentifier(questionData.options, "C", 2);
-      const optionD = this.getOptionByIdentifier(questionData.options, "D", 3);
-
       await this.db.questions.create({
-        data: {
-          id: questionData.id,
-          isOutOfSyllabus: questionData.isOutOfSyllabus,
-          isBonus: questionData.isBonus,
-          positiveMarks: questionData.postiveMarks,
-          negativeMarks: questionData.negativeMarks,
-          paperId: paperId,
-          content: questionData.question,
-          image: questionData.questionImage,
-          comprehensionContent: questionData.comprehension,
-          comprehensionImage: questionData.comprehensionImage,
-          correctAnswer: questionData.correctAnswer,
-          type: questionData.questionType,
-          chapterId: chapterInformation.id,
-          subjectId: chapterInformation.subjectId,
-          class: chapterInformation.class,
-          questionNumber: questionNumber,
-          options: questionData.options
-            ? {
-                create: {
-                  optionAtext: optionA?.content ?? "",
-                  optionAimage: optionA?.image ?? [],
-                  optionBtext: optionB?.content ?? "",
-                  optionBimage: optionB?.image ?? [],
-                  optionCtext: optionC?.content ?? "",
-                  optionCimage: optionC?.image ?? [],
-                  optionDtext: optionD?.content ?? "",
-                  optionDimage: optionD?.image ?? [],
-                },
-              }
-            : undefined,
-          solution: {
-            create: {
-              text: questionData.explation,
-              image: questionData.explationImage,
-            },
-          },
-        },
+        data: this.questionCreateData(questionData, paperId, questionNumber, chapterInformation),
       });
       await questionMetaCache.invalidate(); // step 4.1: the paper now has one more question
     } catch (err) {
@@ -370,7 +389,7 @@ class Question {
       if (year) whereQuery.papers = { year: year };
 
       const questionsRaw = await this.db.questions.findMany({
-        where: whereQuery,
+        where: visibleQuestions(whereQuery), // admin phase 1: Published papers only
         include: {
           options: true,
           solution: true,
@@ -609,9 +628,7 @@ class Question {
     try {
       // in this we will take the question and also with the attempt status from the test attempt and the chapter wise attempt
       const chapterWiseRawDetails = await this.db.questions.findMany({
-        where: {
-          chapterId: chapterId,
-        },
+        where: visibleQuestions({ chapterId: chapterId }),
         include: {
           bookmarkedBy: {
             where: {
@@ -691,7 +708,7 @@ class Question {
     if (filters.year) whereQuery.papers = { year: filters.year };
 
     const questionsRaw = await this.db.questions.findMany({
-      where: whereQuery,
+      where: visibleQuestions(whereQuery),
       include: {
         options: true,
         solution: true,
@@ -736,7 +753,7 @@ class Question {
   // =================================================================
   public async getQuestionsWithSignedUrls(chapterId: string) {
     const questionsRaw = await this.db.questions.findMany({
-      where: { chapterId },
+      where: visibleQuestions({ chapterId }),
       include: {
         options: true,
         solution: true,

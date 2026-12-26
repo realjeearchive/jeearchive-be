@@ -139,6 +139,15 @@ enum Gender {
   Other
 }
 
+// Admin phase 1 (U9): students only see Published papers. Papers made in
+// the admin start as Draft; old papers (and the old /paper/create) are
+// Published.
+enum PaperStatus {
+  Draft
+  Published
+  Hidden
+}
+
 enum BannerType {
   Maintenance
   Announcement
@@ -267,7 +276,7 @@ model chapters {
 // ==========================================
 
 model papers {
-  id             String   @id @default(uuid())
+  id             String      @id @default(uuid())
   examId         String
   year           Int?
   mode           ExamMode
@@ -275,10 +284,13 @@ model papers {
   day            Day
   date           String
   shift          Shift
-  session        Session  @default(Not_Assign)
-  totalMarks     Int?     @default(0)
-  totalDuration  Int?     @default(0)
-  totalQuestions Int?     @default(0)
+  session        Session     @default(Not_Assign)
+  totalMarks     Int?        @default(0)
+  totalDuration  Int?        @default(0)
+  totalQuestions Int?        @default(0)
+  status         PaperStatus @default(Published)
+  created_at     DateTime    @default(now())
+  updated_at     DateTime    @default(now()) @updatedAt
 
   exam        exam              @relation(fields: [examId], references: [id], onDelete: Cascade)
   questions   questions[]
@@ -327,6 +339,10 @@ model questions {
   activeInTests       testStatus[]                       @relation("ActiveQuestion")
 
   isProcessingDone Boolean @default(false)
+
+  // Admin phase 1 (U7/U8): one question per number in a paper, so a retry
+  // or a second paste replaces instead of adding a duplicate.
+  @@unique([paperId, questionNumber])
 }
 
 model options {

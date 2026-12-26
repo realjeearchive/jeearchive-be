@@ -14,6 +14,7 @@
 // =================================================================
 
 import { PrismaClient } from "@prisma/client";
+import { VISIBLE_QUESTION } from "../utils/paperVisibility";
 import { database } from "../lib/database";
 import { questionRedisclient } from "../lib/redis";
 
@@ -219,7 +220,7 @@ export class QuestionMetaCache {
     if (this.subjectCounts && now - this.subjectCounts.at <= ENTRY_TTL_MS) return this.subjectCounts.value;
     this.loads++;
     const [groups, subjects] = await Promise.all([
-      this.db.questions.groupBy({ by: ["subjectId"], _count: { _all: true } }),
+      this.db.questions.groupBy({ by: ["subjectId"], where: VISIBLE_QUESTION, _count: { _all: true } }),
       this.db.subjects.findMany({ select: { id: true, name: true } }),
     ]);
     const nameOf = new Map(subjects.map((s: any) => [s.id, String(s.name)]));

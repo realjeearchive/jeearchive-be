@@ -6,6 +6,27 @@ import { imageConvertor } from "../utils/imageConvertor";
 
 dns.setDefaultResultOrder("ipv4first");
 
+/** An image of a question that couldn't be downloaded or stored (admin upload). */
+export class ImageUploadError extends Error {
+  constructor(
+    /** 1-based position among the field's images. */
+    readonly position: number,
+    readonly field: string,
+    readonly url: string,
+    readonly reason: string,
+  ) {
+    super(`Image ${position} in the ${field} failed: ${reason} (${url.slice(0, 120)})`);
+    this.name = "ImageUploadError";
+  }
+}
+
+const FIELD_NAMES: Record<string, string> = {
+  question: "question",
+  option: "options",
+  comprehension: "passage",
+  explanation: "solution",
+};
+
 class ImageConvertingAndUploadingService {
   constructor() {}
 
@@ -23,8 +44,10 @@ class ImageConvertingAndUploadingService {
     const uploadedPaths: string[] = [];
 
     // 2. Loop through found images and upload them
-    for (const imgData of images) {
+    for (const [position, imgData] of images.entries()) {
       const { placeholder, originalUrl } = imgData;
+      const fail = (reason: string) => new ImageUploadError(position + 1, FIELD_NAMES[payload.type] ?? payload.type, originalUrl, reason);
+      let stage = "download";
 
       try {
         const controller = new AbortController();
@@ -42,13 +65,16 @@ class ImageConvertingAndUploadingService {
 
         if (!response.ok) {
           console.error(`Failed to fetch image: ${response.status}`);
+          if (payload.strict) throw fail(`download failed: HTTP ${response.status}`);
           continue;
         }
 
         const arrayBuffer = await response.arrayBuffer();
         const originalBuffer = Buffer.from(arrayBuffer);
 
+        stage = "convert";
         const finalLoad = await imageConvertor.convertToTransparentMask(originalBuffer);
+        stage = "store";
 
         // Construct S3 Path
         const imageName = `${payload.exam}/${payload.id}_${payload.type}_${placeholder}.png`;
@@ -63,6 +89,11 @@ class ImageConvertingAndUploadingService {
 
       } catch (error: any) {
         console.error(`Error processing image ${originalUrl}:`, error.message);
+        if (payload.strict) {
+          if (error instanceof ImageUploadError) throw error;
+          const why = error?.name === "AbortError" ? "timed out after 30 s" : String(error?.message ?? error).slice(0, 120);
+          throw fail(stage === "store" ? `saving to Backblaze failed: ${why}` : stage === "convert" ? `not a readable image: ${why}` : `download failed: ${why}`);
+        }
       }
     }
 

@@ -7,14 +7,18 @@ export const SMALL_BODY_LIMIT = "1mb";
 // Question/paper uploads carry HTML + images. Only these routes accept it,
 // and only after the Developer check (see routes/question.ts).
 export const UPLOAD_BODY_LIMIT = "50mb";
-export const LARGE_BODY_PATHS = new Set(["/api/question/create", "/api/question/uploadingPaper"]);
+export const LARGE_BODY_PATHS = new Set(["/api/question/create", "/api/question/uploadingPaper", "/api/admin/papers/validate"]);
+// Admin batch save: /api/admin/papers/<id>/questions/batch (phase 1).
+const LARGE_BODY_PATTERN = /^\/api\/admin\/papers\/[^/]+\/questions\/batch$/;
+
+export const isLargeBodyPath = (path: string) => LARGE_BODY_PATHS.has(path) || LARGE_BODY_PATTERN.test(path);
 
 const smallJson = express.json({ limit: SMALL_BODY_LIMIT });
 const smallForm = express.urlencoded({ limit: SMALL_BODY_LIMIT, extended: true });
 
 /** Global body parsing: 1 MB, except the upload routes (parsed later, after auth). */
 export function bodyParsers(req: any, res: any, next: any) {
-  if (LARGE_BODY_PATHS.has(req.path)) return next();
+  if (isLargeBodyPath(req.path)) return next();
   smallJson(req, res, (err?: any) => (err ? next(err) : smallForm(req, res, next)));
 }
 

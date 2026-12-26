@@ -6,6 +6,7 @@ import { markingSchemePayload, paperDetails, questionDetails } from "../types/pa
 import { exam } from "./exam.db";
 import ApiError from "../utils/ApiError";
 import { questionMetaCache } from "../services/questionMetaCache";
+import { VISIBLE_PAPER } from "../utils/paperVisibility";
 
 class Paper {
   private db: PrismaClient;
@@ -54,7 +55,7 @@ class Paper {
     }
   }
 
-  // getting all the papers
+  // getting all the papers (students' list: Published only, admin phase 1)
   // -> on the basis of the exam
   async gettingPaperInformation(year: number, examName?: ExamName) {
     try {
@@ -68,6 +69,7 @@ class Paper {
         return this.db.papers.findMany({
           where: {
             year: year,
+            ...VISIBLE_PAPER,
           },
         });
       }
@@ -77,6 +79,7 @@ class Paper {
         return this.db.papers.findMany({
           where: {
             examId: examId,
+            ...VISIBLE_PAPER,
           },
         });
       }
@@ -87,6 +90,7 @@ class Paper {
           where: {
             examId: examId,
             year: year,
+            ...VISIBLE_PAPER,
           },
         });
       }

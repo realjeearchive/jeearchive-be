@@ -8,7 +8,13 @@ import { Subject } from "../utils/chapter";
 class QuestionCreating {
   constructor() {}
 
-  async htmlContentQuestions(payload: any): Promise<questionParameters> {
+  /**
+   * @param opts.strict  admin upload: a failed image fails the question
+   *   (ImageUploadError) instead of being skipped (fix U6).
+   * @param opts.exam    the paper's exam, for the image paths (the JSON's
+   *   own "exam" field is used when this is not given, as before).
+   */
+  async htmlContentQuestions(payload: any, opts: { strict?: boolean; exam?: string } = {}): Promise<questionParameters> {
     let typeOfQuestion: string = payload.type;
     const positiveMarks: number = payload.marks; // Fixed typo internally
     const negativeMarks: number = payload.negMarks;
@@ -42,7 +48,8 @@ class QuestionCreating {
     const correctOptionsEn = payload.question.en.correct_options;
     const correctAnswerEn = payload.question.en.answer;
     const explanationEn = payload.question.en.explanation;
-    const examName = payload.exam;
+    const examName = opts.exam ?? payload.exam;
+    const strict = opts.strict === true;
     const idOfquestion = randomUUID();
 
   
@@ -69,6 +76,7 @@ class QuestionCreating {
       content: contentEn,
       exam: examName,
       type: "question",
+      strict,
     });
 
     const contentHtml = questionResult.html;
@@ -82,6 +90,7 @@ class QuestionCreating {
         content: opt.content,
         exam: examName,
         type: "option",
+        strict,
       });
 
       return {
@@ -109,6 +118,7 @@ class QuestionCreating {
             content: comprehensionEn,
             exam: examName,
             type: "comprehension",
+            strict,
           })
         : Promise.resolve({ html: "", imagePaths: [] }),
 
@@ -118,6 +128,7 @@ class QuestionCreating {
             content: explanationEn,
             exam: examName,
             type: "explanation",
+            strict,
           })
         : Promise.resolve({ html: "", imagePaths: [] }),
     ]);

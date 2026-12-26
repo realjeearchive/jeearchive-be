@@ -1,5 +1,7 @@
 import { updatingTestDetailsProducer } from "../rabbitmq/producers/updateTestDetails-producer";
 import { paperListCache } from "../services/paperListCache";
+import { database } from "../lib/database";
+import { canOpenPaper, PAPER_NOT_AVAILABLE } from "../utils/paperVisibility";
 import { testStatus, displayStatus } from "../repositories/testStatus.db";
 import { updatingDetails } from "../types/testStatus.types";
 import ApiError from "../utils/ApiError";
@@ -25,6 +27,10 @@ class TestController {
     const userId = req.user;
 
     try {
+      // Admin phase 1: Draft and Hidden papers can't be started by students.
+      if (typeof paperId === "string" && !(await canOpenPaper(database, paperId, req.type))) {
+        return res.status(404).json(new ApiError(PAPER_NOT_AVAILABLE));
+      }
       const testStatusDetails = await testStatus.startNewTestSession(
         userId,
         paperId,

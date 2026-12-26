@@ -8,6 +8,8 @@ import { questionService } from "../services/questionService";
 import { paper } from "../repositories/paper.db";
 import { encryptPayload } from "../utils/encryption";
 import { questionListCache, QUESTION_PAGE_DEFAULT, QUESTION_PAGE_MAX } from "../services/questionListCache";
+import { database } from "../lib/database";
+import { canOpenPaper, PAPER_NOT_AVAILABLE } from "../utils/paperVisibility";
 
 export class QuestionController {
   constructor() {}
@@ -130,6 +132,9 @@ export class QuestionController {
         return res.status(400).json(new ApiError("Paper ID is required"));
       }
 
+      if (!(await canOpenPaper(database, paperId, req.type))) {
+        return res.status(404).json(new ApiError(PAPER_NOT_AVAILABLE));
+      }
       const paperData = await question.getQuestionsByPaperId(paperId, studentId);
 
       // 3. Check if paper exists

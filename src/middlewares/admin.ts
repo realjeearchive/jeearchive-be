@@ -27,6 +27,8 @@ const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 export const adminAuditTrail = (req: any, res: any, next: any) => {
   if (READS.has(req.method)) return next();
   res.on("finish", () => {
+    // A dry run that changed nothing (e.g. checking a paper's JSON).
+    if (res.locals.auditSkip) return;
     const route = req.route?.path ? `${req.baseUrl}${req.route.path}` : `${req.baseUrl}${req.path}`;
     void adminAudit.record({
       userId: typeof req.user === "string" ? req.user : null,
