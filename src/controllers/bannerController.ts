@@ -3,6 +3,7 @@ import ApiError from "../utils/ApiError";
 import { BannerType } from "@prisma/client";
 import { bannerDB } from "../repositories/banner.db";
 import ApiResponse from "../utils/ApiResponse";
+import { bannerForStudents } from "../utils/bannerWindow";
 
 const parseIST = (timeStr?: string) => {
     if (!timeStr) return undefined;
@@ -75,9 +76,10 @@ class BannerController {
             
             
 
+            // Off outside its start/end time (utils/bannerWindow.ts).
             res.status(200).json({
                 status: "Current Status of the Banner",
-                data: data[0]
+                data: bannerForStudents(data[0])
             }); 
          }
          catch(err : any){

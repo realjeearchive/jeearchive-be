@@ -5,34 +5,9 @@
 // records (target + a short summary, never the questions themselves).
 // =================================================================
 
-import ApiError from "../utils/ApiError";
-import ApiResponse from "../utils/ApiResponse";
-import { AdminError } from "../services/admin/errors";
+import { audit, handle, skipAudit } from "./adminHttp";
 import { paperAdmin } from "../services/admin/paperAdmin";
 import { chapterAdmin } from "../services/admin/chapterAdmin";
-
-type Handler = (req: any, res: any) => Promise<{ message: string; data: any; status?: number }>;
-
-/** Runs a handler; AdminError → its status and message, anything else → 500. */
-function handle(fn: Handler) {
-  return async (req: any, res: any) => {
-    try {
-      const out = await fn(req, res);
-      return res.status(out.status ?? 200).json(new ApiResponse(out.message, out.data));
-    } catch (err: any) {
-      if (err instanceof AdminError) {
-        return res.status(err.status).json(new ApiError(err.message, { ...(err.code ? { code: err.code } : {}), ...(err.details ?? {}) }));
-      }
-      console.error(`[admin] ${req.method} ${req.originalUrl} failed:`, err?.message ?? err);
-      return res.status(500).json(new ApiError("Something went wrong on the server. Try again."));
-    }
-  };
-}
-
-const audit = (res: any, target: string | null, details?: Record<string, unknown>) => {
-  res.locals.auditTarget = target;
-  if (details) res.locals.auditDetails = details;
-};
 
 export const adminContentController = {
   // ── papers ──────────────────────────────────────────────────────
@@ -71,7 +46,7 @@ export const adminContentController = {
 
   /** U1: dry run of the questions JSON. Body: the JSON as pasted, or { json }. */
   validateQuestions: handle(async (req, res) => {
-    res.locals.auditSkip = true; // saves nothing
+    skipAudit(res); // saves nothing
     const body = req.body ?? {};
     const input = body.json !== undefined ? body.json : body;
     return { message: "Checked", data: await paperAdmin.validate(input) };

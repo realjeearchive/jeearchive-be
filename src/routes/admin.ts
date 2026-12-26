@@ -16,6 +16,7 @@ import { requireAjaxHeader, requireOwnSite } from "../config/cors";
 import { adminAuthController } from "../controllers/adminAuthController";
 import { adminController } from "../controllers/adminController";
 import { adminContentController as content } from "../controllers/adminContentController";
+import { adminCommsController as comms } from "../controllers/adminCommsController";
 // Big bodies (a whole paper's JSON) are read only on these routes, after
 // the sign-in checks above them.
 import { uploadBodyParsers } from "../middlewares/security";
@@ -51,5 +52,22 @@ router.get("/chapters", content.listChapters);
 router.post("/chapters", content.createChapter);
 router.patch("/chapters/:id", content.updateChapter);
 router.post("/chapters/:id/merge", content.mergeChapter);
+
+// Notifications, support and banner (phase 2)
+router.get("/notifications", comms.listNotifications);
+router.post("/notifications", comms.sendNotification);
+router.post("/notifications/preview", comms.previewNotification);
+router.get("/notifications/:id", comms.getNotification);
+router.delete("/notifications/:id", comms.deleteNotification);
+router.get("/students/find", comms.findStudents);
+
+router.get("/support", comms.listSupport);
+router.post("/support/status", comms.setSupportStatus);
+router.get("/support/:id", comms.getSupport);
+router.post("/support/:id/reply", comms.replySupport);
+
+router.get("/banner", comms.getBanner);
+router.put("/banner", comms.saveBanner);
+router.post("/banner/end", comms.endBanner);
 
 export const adminRoutes = router;

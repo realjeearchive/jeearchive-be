@@ -783,17 +783,22 @@ model broadcastNotification {
 // messages to support used to be stored here too; they are in
 // supportMessage now.
 model userNotifications {
-  id            String            @id @default(uuid())
-  content       String            @db.Text
-  subject       String
-  studentId     String
-  created_at    DateTime          @default(now())
-  sendingMedium Json
-  from          SendingPerson
-  to            SendingPerson
-  type          NotificationTypes
-  link          String?           @db.VarChar(500) // site path, e.g. /dashboard
-  user          studentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  id               String            @id @default(uuid())
+  content          String            @db.Text
+  subject          String
+  studentId        String
+  created_at       DateTime          @default(now())
+  sendingMedium    Json
+  from             SendingPerson
+  to               SendingPerson
+  type             NotificationTypes
+  link             String?           @db.VarChar(500) // site path, e.g. /dashboard
+  user             studentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  // Set when this is a reply to a student's support message (admin).
+  supportMessageId String?
+  supportMessage   supportMessage?   @relation(fields: [supportMessageId], references: [id], onDelete: SetNull)
+
+  @@index([supportMessageId])
 }
 
 // Which notifications a student has read, for those created after their
@@ -811,17 +816,28 @@ model notificationRead {
 // A student's message to support (Help & Support). It is also emailed to
 // the support inbox.
 model supportMessage {
-  id          String            @id @default(uuid())
+  id          String              @id @default(uuid())
   studentId   String
   type        NotificationTypes
-  subject     String            @db.VarChar(500)
-  content     String            @db.Text
-  emailQueued Boolean           @default(false)
-  created_at  DateTime          @default(now())
-  student     studentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject     String              @db.VarChar(500)
+  content     String              @db.Text
+  emailQueued Boolean             @default(false)
+  created_at  DateTime            @default(now())
+  student     studentProfile      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  // Admin inbox: Open until a developer marks it Resolved.
+  status      SupportStatus       @default(Open)
+  resolvedAt  DateTime?
+  resolvedBy  String? // user id of the developer
+  replies     userNotifications[]
 
   @@index([studentId, created_at])
   @@index([created_at])
+  @@index([status, created_at])
+}
+
+enum SupportStatus {
+  Open
+  Resolved
 }
 
 // ==========================================

@@ -15,6 +15,11 @@ class Banner {
     }
     
     
+    /** After the admin changes the banner (other processes catch up within 60 s). */
+    clearCache() {
+        this.cached = null;
+    }
+
     async currentBannerStatus(){
         try {
           const now = Date.now();

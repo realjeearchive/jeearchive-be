@@ -13,7 +13,7 @@
 // OTP / password-reset emails always keep part of the Brevo quota.
 // =================================================================
 
-import { NotificationTypes, PrismaClient, SendingPerson } from "@prisma/client";
+import { NotificationTypes, PrismaClient, SendingPerson, UserType } from "@prisma/client";
 import { database } from "../lib/database";
 import { NotificationBuilder } from "../interfaces/notificationBuilder";
 import { INotificationService } from "../interfaces/notificationInterface";
@@ -37,6 +37,18 @@ export function broadcastEmailsPerMinute(): number {
 
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 
+/**
+ * Who gets a broadcast's email: verified students who had joined when it
+ * was sent, the same students who see it in their notifications. Admin
+ * accounts and later sign-ups are left out. With no time: everyone who
+ * would get one sent now.
+ */
+export const broadcastEmailRecipients = (sentAt?: Date) => ({
+  is_verified: true,
+  type: UserType.Student,
+  ...(sentAt ? { created_at: { lte: sentAt } } : {}),
+});
+
 export class BroadcastService {
   private pausedUntil = 0;
 
@@ -55,7 +67,7 @@ export class BroadcastService {
   async list(limit = 20) {
     const [rows, recipients] = await Promise.all([
       this.db.broadcastNotification.findMany({ orderBy: { created_at: "desc" }, take: limit, omit: { content: true } as any }),
-      this.db.user.count({ where: { is_verified: true } }),
+      this.db.user.count({ where: broadcastEmailRecipients() }),
     ]);
     return { recipients, broadcasts: rows.map(({ lockedUntil: _l, emailCursor: _c, ...r }: any) => r) };
   }
@@ -91,7 +103,7 @@ export class BroadcastService {
       if (budget <= 0) return 0;
 
       const users = await this.db.user.findMany({
-        where: { is_verified: true, ...(cursor ? { id: { gt: cursor } } : {}) },
+        where: { ...broadcastEmailRecipients(b.created_at), ...(cursor ? { id: { gt: cursor } } : {}) },
         orderBy: { id: "asc" },
         take: budget,
         select: { id: true, email: true },
