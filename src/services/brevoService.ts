@@ -84,7 +84,7 @@ class Brevo implements INotificationService {
             sender: { name: "JEE Archive Support", email: account.emailId }, 
             to: [{ email: message.toEmail, name: "User" }],
             subject: message.subject,
-            htmlContent: emailTemplate(message.content),
+            htmlContent: emailTemplate(message.content, message.link),
           },
           {
             headers: {

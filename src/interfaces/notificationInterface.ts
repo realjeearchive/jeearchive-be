@@ -11,6 +11,7 @@ export interface NotificationMessage {
   cc?: string[];
   type? : NotificationTypes ; 
   metadata?: Record<string, any>; // Catch-all for extra variables
+  link?: string | null; // site path for the email's button, e.g. /dashboard
   studentId? : string | null ;
 }
 
