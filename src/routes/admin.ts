@@ -17,6 +17,7 @@ import { adminAuthController } from "../controllers/adminAuthController";
 import { adminController } from "../controllers/adminController";
 import { adminContentController as content } from "../controllers/adminContentController";
 import { adminCommsController as comms } from "../controllers/adminCommsController";
+import { adminPeopleController as people } from "../controllers/adminPeopleController";
 // Big bodies (a whole paper's JSON) are read only on these routes, after
 // the sign-in checks above them.
 import { uploadBodyParsers } from "../middlewares/security";
@@ -54,12 +55,19 @@ router.patch("/chapters/:id", content.updateChapter);
 router.post("/chapters/:id/merge", content.mergeChapter);
 
 // Notifications, support and banner (phase 2)
+// Overview and students (phase 3)
+router.get("/overview", people.overview);
+
 router.get("/notifications", comms.listNotifications);
 router.post("/notifications", comms.sendNotification);
 router.post("/notifications/preview", comms.previewNotification);
 router.get("/notifications/:id", comms.getNotification);
 router.delete("/notifications/:id", comms.deleteNotification);
 router.get("/students/find", comms.findStudents);
+router.get("/students", people.listStudents);
+router.get("/students/:id", people.getStudent);
+router.post("/students/:id/sign-out", people.signOutStudent);
+router.post("/students/:id/verify", people.verifyStudent);
 
 router.get("/support", comms.listSupport);
 router.post("/support/status", comms.setSupportStatus);
