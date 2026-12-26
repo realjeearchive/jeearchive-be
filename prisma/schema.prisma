@@ -229,6 +229,12 @@ model studentProfile {
   testSummaries        TestAttemptSummary[]
   testChapterAnalytics TestChapterAnalytics[]
   userNotifications    userNotifications[]
+  notificationReads    notificationRead[]
+  supportMessages      supportMessage[]
+
+  // Notifications created at or before this time count as read ("Mark all
+  // as read"). Later ones are read if they have a notificationRead row.
+  notificationsReadAt DateTime?
 
   created_at DateTime @default(now())
   updated_at DateTime @default(now())
@@ -759,6 +765,7 @@ model broadcastNotification {
   type           NotificationTypes
   created_at     DateTime          @default(now())
   createdBy      String?
+  link           String?           @db.VarChar(500) // site path, e.g. /dashboard
   sendEmail      Boolean           @default(true)
   emailDone      Boolean           @default(false)
   emailCursor    String? // id of the last user emailed (users go in id order)
@@ -772,6 +779,9 @@ model broadcastNotification {
   @@index([emailDone, created_at])
 }
 
+// A notification to one student (from = Developer, to = User). Students'
+// messages to support used to be stored here too; they are in
+// supportMessage now.
 model userNotifications {
   id            String            @id @default(uuid())
   content       String            @db.Text
@@ -782,7 +792,36 @@ model userNotifications {
   from          SendingPerson
   to            SendingPerson
   type          NotificationTypes
+  link          String?           @db.VarChar(500) // site path, e.g. /dashboard
   user          studentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+// Which notifications a student has read, for those created after their
+// studentProfile.notificationsReadAt. notificationId is a userNotifications
+// or broadcastNotification id (both uuids), so it has no foreign key.
+model notificationRead {
+  studentId      String
+  notificationId String
+  readAt         DateTime       @default(now())
+  student        studentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([studentId, notificationId])
+}
+
+// A student's message to support (Help & Support). It is also emailed to
+// the support inbox.
+model supportMessage {
+  id          String            @id @default(uuid())
+  studentId   String
+  type        NotificationTypes
+  subject     String            @db.VarChar(500)
+  content     String            @db.Text
+  emailQueued Boolean           @default(false)
+  created_at  DateTime          @default(now())
+  student     studentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId, created_at])
+  @@index([created_at])
 }
 
 // ==========================================

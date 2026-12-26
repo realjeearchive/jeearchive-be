@@ -7,7 +7,8 @@
 // crashed on the first user without a profile, stopping halfway.
 //
 // Now: the request stores ONE broadcastNotification row and returns 202.
-// Students see it in their notification list (created after they joined).
+// Students see it in their notification list (created after they joined;
+// services/notificationInbox.ts).
 // The email worker sends the emails a few per minute under a daily cap, so
 // OTP / password-reset emails always keep part of the Brevo quota.
 // =================================================================
@@ -17,6 +18,7 @@ import { database } from "../lib/database";
 import { NotificationBuilder } from "../interfaces/notificationBuilder";
 import { INotificationService } from "../interfaces/notificationInterface";
 import { brevoDailyCapacity } from "./brevoService";
+import { notificationInbox } from "./notificationInbox";
 
 const LOCK_MS = 5 * 60_000;
 const PAUSE_WHEN_EXHAUSTED_MS = 30 * 60_000;
@@ -40,11 +42,13 @@ export class BroadcastService {
 
   constructor(private db: PrismaClient) {}
 
-  async create(input: { subject: string; content: string; type: NotificationTypes; sendEmail: boolean; createdBy?: string }) {
-    return this.db.broadcastNotification.create({
+  async create(input: { subject: string; content: string; type: NotificationTypes; sendEmail: boolean; link?: string | null; createdBy?: string }) {
+    const row = await this.db.broadcastNotification.create({
       data: { ...input, emailDone: !input.sendEmail },
       select: { id: true, created_at: true, sendEmail: true },
     });
+    await notificationInbox.broadcastChanged(); // every student's unread count
+    return row;
   }
 
   /** Latest broadcasts with email progress (developer view). */
@@ -54,35 +58,6 @@ export class BroadcastService {
       this.db.user.count({ where: { is_verified: true } }),
     ]);
     return { recipients, broadcasts: rows.map(({ lockedUntil: _l, emailCursor: _c, ...r }: any) => r) };
-  }
-
-  /**
-   * Broadcasts for a student's notification list, in the same shape as
-   * userNotifications rows. Only those created after the account was.
-   */
-  async forStudent(studentId: string, limit = 50) {
-    const profile = await this.db.studentProfile.findUnique({
-      where: { id: studentId },
-      select: { user: { select: { created_at: true } } },
-    });
-    if (!profile?.user) return [];
-    const rows = await this.db.broadcastNotification.findMany({
-      where: { created_at: { gte: profile.user.created_at } },
-      orderBy: { created_at: "desc" },
-      take: limit,
-      select: { id: true, subject: true, content: true, type: true, created_at: true, sendEmail: true },
-    });
-    return rows.map((b) => ({
-      id: b.id,
-      subject: b.subject,
-      content: b.content,
-      studentId,
-      created_at: b.created_at,
-      sendingMedium: b.sendEmail ? ["Email"] : [],
-      from: SendingPerson.Developer,
-      to: SendingPerson.User,
-      type: b.type,
-    }));
   }
 
   /**
@@ -134,6 +109,7 @@ export class BroadcastService {
           .setType(b.type)
           .setFrom(SendingPerson.Developer)
           .setTo(SendingPerson.User)
+          .setLink(b.link)
           .build();
         try {
           await emailService.send(message);

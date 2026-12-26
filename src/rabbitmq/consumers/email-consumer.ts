@@ -1,6 +1,8 @@
 import { INotificationService } from "../../interfaces/notificationInterface";
 import { NotificationBuilder } from "../../interfaces/notificationBuilder";
 import { notificationRepositories } from "../../repositories/notifications.db";
+import { notificationInbox } from "../../services/notificationInbox";
+import { supportService } from "../../services/supportService";
 import { NotificationTypes, SendingPerson } from "@prisma/client";
 import { MqClient, startConsumer } from "../consumerRunner";
 
@@ -61,16 +63,28 @@ export class EmailConsumer {
           const studentId: string = message.studentId;
           const content: string = message.content;
           const subject: string = message.subject;
-          await ctx.step("stored", () => notificationRepositories.addingNotifications(
-            studentId,
-            incomingTo as SendingPerson,      
-            incomingFrom as SendingPerson,    
-            content,
-            subject,
-            new Date(),                       
-            ["Email"],
-            incomingType as NotificationTypes 
-          ));
+          // Only messages queued by an API version from before Dec 2026
+          // carry a studentId: now the API saves the notification / support
+          // message itself before queuing the email.
+          if (incomingFrom === SendingPerson.User) {
+            await ctx.step("stored", () => supportService.storeFromQueue({
+              studentId, subject, content, type: incomingType as NotificationTypes,
+            }));
+          } else {
+            await ctx.step("stored", async () => {
+              await notificationRepositories.addingNotifications(
+                studentId,
+                incomingTo as SendingPerson,
+                incomingFrom as SendingPerson,
+                content,
+                subject,
+                new Date(),
+                ["Email"],
+                incomingType as NotificationTypes
+              );
+              await notificationInbox.studentChanged(studentId);
+            });
+          }
 
           console.log("Worker successfully saved to database.");
         } else {

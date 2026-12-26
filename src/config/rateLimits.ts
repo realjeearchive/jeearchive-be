@@ -52,6 +52,17 @@ export const RATE_LIMITS = {
   // ── Admin panel (one bucket per Developer for all of /api/admin) ──
   // A paper upload sends ~8 batch requests; lists page through quickly.
   admin: { burst: 60, everySec: 1 },
+
+  // ── Notifications (the bell) ────────────────────────────────────
+  // Unread count: every 90 s per open tab, and when a tab gets focus.
+  notificationCount: { burst: 10, everySec: 10 },
+  // The list: opening the bell, "Load more".
+  notificationList: { burst: 10, everySec: 3 },
+  // Clicking notifications, "Mark all as read".
+  notificationRead: { burst: 20, everySec: 1 },
+  // Help & Support: each message is an email to the support inbox, from
+  // the Brevo quota that OTP emails need. 3 at once, then 1 per 5 min.
+  supportMessage: { burst: 3, everySec: 300 },
 } satisfies Record<string, BucketLimit>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;

@@ -56,6 +56,10 @@ export class NotificationBuilder {
      return this ; 
   }
 
+  setLink(link?: string | null): this {
+    if (link) this.message.link = link;
+    return this;
+  }
   setStudentId(type : any) {
     this.message.studentId = type ; 
     return this ; 

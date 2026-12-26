@@ -1,4 +1,8 @@
-export const emailTemplate = (content: string) => `
+import { escapeHtml, siteUrl, textToEmailHtml } from "./notificationText";
+
+// content is plain text: it is escaped here (line breaks kept). link is a
+// site path (notificationText.normaliseLink) shown as a button.
+export const emailTemplate = (content: string, link?: string | null) => `
 <!DOCTYPE html>
 <html>
 <head>
@@ -27,7 +31,10 @@ export const emailTemplate = (content: string) => `
           
           <tr>
             <td style="padding: 40px 30px; line-height: 1.6; font-size: 16px; color: #374151;">
-              ${content}
+              ${textToEmailHtml(content)}${link ? `
+              <p style="margin: 28px 0 0 0; text-align: center;">
+                <a href="${escapeHtml(siteUrl(link))}" style="display: inline-block; background-color: #e87c1e; color: #ffffff; text-decoration: none; font-weight: 600; padding: 12px 24px; border-radius: 6px;">Open on JEE Archive</a>
+              </p>` : ""}
             </td>
           </tr>
           
