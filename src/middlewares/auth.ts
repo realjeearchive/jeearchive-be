@@ -35,6 +35,8 @@ export const authMiddleware = async (req: any, res: any, next: any) => {
   }
 
   req.type = decoded.type;
+  // Admin tokens (2-step code checked); /api/admin requires it.
+  req.mfa = decoded.mfa === true;
 
   if (decoded.type !== UserType.Student) {
     req.user = decoded.id;

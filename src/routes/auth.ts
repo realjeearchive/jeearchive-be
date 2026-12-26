@@ -6,14 +6,8 @@ import { MAX_ATTEMENTS, WINDOW_SIZE } from "../config/env";
 import { RateLimiter } from "../interfaces/rateLimiterInterface";
 // redisClient import yahan se hata diya gaya hai!
 
-import { requireOwnSite } from "../config/cors";
-import ApiError from "../utils/ApiError";
+import { requireAjaxHeader, requireOwnSite } from "../config/cors";
 
-/** POST refresh must carry X-Requested-With (any value): forces a preflight. */
-const requireAjaxHeader = (req: any, res: any, next: any) =>
-  req.headers["x-requested-with"]
-    ? next()
-    : res.status(400).json(new ApiError("X-Requested-With header is required"));
 
 const router = Router();
 

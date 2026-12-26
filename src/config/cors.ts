@@ -11,7 +11,8 @@ import { CorsOptions } from "cors";
 import ApiError from "../utils/ApiError";
 
 const PRODUCTION_ORIGINS = ["https://jeearchive.com", "https://www.jeearchive.com"];
-const DEV_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"];
+// Student site (Next.js, :3000) and admin panel (Vite, :5173) in development.
+const DEV_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:5173", "http://127.0.0.1:5173"];
 
 /** Exact origins (scheme + host + port). Extra ones: ALLOWED_ORIGINS=a,b */
 export function allowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
@@ -65,3 +66,9 @@ export function requireOwnSite(req: any, res: any, next: any) {
   }
   return next();
 }
+
+/** POST refresh/logout must carry X-Requested-With (any value): forces a preflight. */
+export const requireAjaxHeader = (req: any, res: any, next: any) =>
+  req.headers["x-requested-with"]
+    ? next()
+    : res.status(400).json(new ApiError("X-Requested-With header is required"));

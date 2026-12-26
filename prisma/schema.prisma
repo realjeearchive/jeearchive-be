@@ -164,6 +164,7 @@ model user {
   is_verified     Boolean          @default(false)
   student_profile studentProfile?
   refreshSessions refreshSession[]
+  adminTwoFactor  adminTwoFactor?
 }
 
 // One row per logged-in device (step 1.7). Only a SHA-256 hash of the
@@ -179,6 +180,9 @@ model refreshSession {
   expires_at  DateTime
   revoked_at  DateTime?
   replaced_by String?
+  // Set on admin sessions (admin login with the 2-step code). Kept across
+  // rotations; the session ends 12 hours after it, whatever the rotation.
+  mfa_at      DateTime?
 
   user user @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -776,4 +780,41 @@ model banner {
   startTime DateTime
   endTime   DateTime
   type      BannerType
+}
+
+// The admin's 2-step code (TOTP, the 6-digit code from an authenticator app).
+// One row per Developer who started setting it up. Secrets are encrypted with
+// ADMIN_2FA_KEY (AES-256-GCM); the database never holds them in plain text.
+model adminTwoFactor {
+  userId        String    @id
+  // Active secret, set once the first code is confirmed.
+  secret        String?   @db.VarChar(255)
+  // Secret shown during setup, waiting for its first code.
+  pendingSecret String?   @db.VarChar(255)
+  enabled_at    DateTime?
+  // Last 30-second step a code was accepted for: a code works only once.
+  lastUsedStep  Int?
+  updated_at    DateTime  @updatedAt
+
+  user user @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Who did what in the admin. Written for every change made through
+// /api/admin and for admin sign-ins. Nothing in the admin deletes rows.
+model adminAudit {
+  id         String   @id @default(uuid())
+  // user.id of the Developer (null when the email matched no Developer).
+  userId     String?
+  // e.g. "auth.login", "auth.login.failed", "POST /api/admin/papers"
+  action     String   @db.VarChar(120)
+  // What it was done to, e.g. a paper id.
+  target     String?  @db.VarChar(191)
+  status     Int
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @db.VarChar(255)
+  details    Json?
+  created_at DateTime @default(now())
+
+  @@index([created_at])
+  @@index([userId, created_at])
 }

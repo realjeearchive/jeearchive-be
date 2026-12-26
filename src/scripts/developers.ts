@@ -6,6 +6,7 @@
 //   npm run script:developers -- list
 //   npm run script:developers -- promote someone@example.com
 //   npm run script:developers -- demote  someone@example.com
+//   npm run script:developers -- reset-2fa someone@example.com   (lost phone)
 //   node dist/scripts/developers.js list                  (in prod)
 //
 // Demote also signs the account out on every device and gives it a student
@@ -16,6 +17,7 @@
 import { UserType } from "@prisma/client";
 import { database } from "../lib/database";
 import { refreshSessionService } from "../services/refreshSessionService";
+import { twoFactorService } from "../services/twoFactorService";
 
 async function main() {
   const [command, emailArg] = process.argv.slice(2);
@@ -24,7 +26,10 @@ async function main() {
   if (command === "list") {
     const devs = await database.user.findMany({
       where: { type: UserType.Developer },
-      select: { id: true, email: true, name: true, is_verified: true, created_at: true, lastVisited: true },
+      select: {
+        id: true, email: true, name: true, is_verified: true, created_at: true, lastVisited: true,
+        adminTwoFactor: { select: { enabled_at: true } },
+      },
       orderBy: { created_at: "asc" },
     });
     console.table(
@@ -34,6 +39,7 @@ async function main() {
         verified: d.is_verified,
         created: d.created_at.toISOString().slice(0, 10),
         lastVisited: d.lastVisited.toISOString().slice(0, 10),
+        twoStepCode: d.adminTwoFactor?.enabled_at ? "on" : "off",
         id: d.id,
       })),
     );
@@ -59,7 +65,18 @@ async function main() {
     return;
   }
 
-  console.error("Usage: developers list | promote <email> | demote <email>");
+  if (command === "reset-2fa" && email) {
+    // Lost phone: turn the 2-step code off and end every admin session.
+    // The next admin sign-in shows a new QR code to scan.
+    const target = await database.user.findUnique({ where: { email }, select: { id: true } });
+    if (!target) throw new Error(`No user with email ${email}`);
+    await twoFactorService.reset(target.id);
+    await refreshSessionService.revokeAdminSessions(target.id);
+    console.info(`2-step code reset for ${email}. Signed out of the admin everywhere; the next sign-in sets it up again.`);
+    return;
+  }
+
+  console.error("Usage: developers list | promote <email> | demote <email> | reset-2fa <email>");
   process.exit(2);
 }
 

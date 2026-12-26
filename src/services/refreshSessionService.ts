@@ -29,6 +29,11 @@ export const DEFAULT_LIFETIME_MS = 7 * DAY_MS;
  * a race, not theft.
  */
 const ROTATION_GRACE_MS = 60 * 1000;
+/**
+ * Admin sessions (signed in with the 2-step code) end this long after that
+ * sign-in, however often they are refreshed.
+ */
+export const ADMIN_SESSION_MAX_MS = 12 * 3600 * 1000;
 const MAX_SESSIONS_PER_USER = 20;
 
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -39,9 +44,10 @@ export interface IssuedToken {
 }
 
 export type RotateResult =
-  | { kind: "rotated"; userId: string; next: IssuedToken }
+  /** `mfaAt`: when the 2-step code was checked (admin sessions only). */
+  | { kind: "rotated"; userId: string; next: IssuedToken; mfaAt: Date | null }
   /** Concurrent refresh from another tab: issue an access token, leave the cookie. */
-  | { kind: "raced"; userId: string }
+  | { kind: "raced"; userId: string; mfaAt: Date | null }
   /** Unknown, expired or revoked: log in again. `reuse` = all sessions revoked. */
   | { kind: "invalid"; reuse?: boolean };
 
@@ -56,8 +62,11 @@ class RefreshSessionService {
     });
   }
 
-  /** New session for a login. Cleans the user's dead sessions first. */
-  async issue(userId: string, remember: boolean, userAgent?: string): Promise<IssuedToken> {
+  /**
+   * New session for a login. Cleans the user's dead sessions first.
+   * `mfa`: an admin session (the 2-step code was checked just now).
+   */
+  async issue(userId: string, remember: boolean, userAgent?: string, opts: { mfa?: boolean } = {}): Promise<IssuedToken> {
     const now = new Date();
     await this.db.refreshSession.deleteMany({
       where: {
@@ -65,7 +74,7 @@ class RefreshSessionService {
         OR: [{ expires_at: { lt: now } }, { revoked_at: { lt: new Date(now.getTime() - DAY_MS) } }],
       },
     });
-    const created = await this.create(userId, remember, userAgent);
+    const created = await this.create(userId, remember, userAgent, opts.mfa ? now : null);
 
     // Cap devices: revoke the oldest active sessions beyond the limit.
     const active = await this.db.refreshSession.findMany({
@@ -83,8 +92,13 @@ class RefreshSessionService {
     return created.issued;
   }
 
-  private async create(userId: string, remember: boolean, userAgent?: string) {
-    const lifetimeMs = remember ? REMEMBER_LIFETIME_MS : DEFAULT_LIFETIME_MS;
+  private async create(userId: string, remember: boolean, userAgent?: string, mfaAt: Date | null = null) {
+    // Admin sessions last until ADMIN_SESSION_MAX_MS after the 2-step code.
+    const lifetimeMs = mfaAt
+      ? Math.max(1000, ADMIN_SESSION_MAX_MS - (Date.now() - mfaAt.getTime()))
+      : remember
+        ? REMEMBER_LIFETIME_MS
+        : DEFAULT_LIFETIME_MS;
     const token = this.sign(userId, lifetimeMs);
     const row = await this.db.refreshSession.create({
       data: {
@@ -93,6 +107,7 @@ class RefreshSessionService {
         remember,
         userAgent: userAgent?.slice(0, 255) || null,
         expires_at: new Date(Date.now() + lifetimeMs),
+        mfa_at: mfaAt,
       },
       select: { id: true },
     });
@@ -111,12 +126,14 @@ class RefreshSessionService {
       return this.rotateLegacy(token, userAgent);
     }
     if (session.expires_at.getTime() <= now) return { kind: "invalid" };
+    const mfaAt: Date | null = session.mfa_at ?? null;
+    if (mfaAt && now - mfaAt.getTime() >= ADMIN_SESSION_MAX_MS) return { kind: "invalid" };
 
     if (session.revoked_at) {
       const age = now - session.revoked_at.getTime();
       if (session.replaced_by && age <= ROTATION_GRACE_MS) {
         metrics.inc("auth.refresh.raced");
-        return { kind: "raced", userId: session.userId };
+        return { kind: "raced", userId: session.userId, mfaAt };
       }
       if (session.replaced_by) {
         // A rotated-away token used again later: it was copied. Log out everywhere.
@@ -130,17 +147,17 @@ class RefreshSessionService {
 
     // Create the replacement first, then claim the old row. If another
     // request claimed it in between, drop ours and treat it as a race.
-    const next = await this.create(session.userId, session.remember, userAgent ?? session.userAgent ?? undefined);
+    const next = await this.create(session.userId, session.remember, userAgent ?? session.userAgent ?? undefined, mfaAt);
     const claimed = await this.db.refreshSession.updateMany({
       where: { id: session.id, revoked_at: null },
       data: { revoked_at: new Date(), replaced_by: next.id },
     });
     if (claimed.count === 0) {
       await this.db.refreshSession.delete({ where: { id: next.id } }).catch(() => {});
-      return { kind: "raced", userId: session.userId };
+      return { kind: "raced", userId: session.userId, mfaAt };
     }
     metrics.inc("auth.refresh.rotated");
-    return { kind: "rotated", userId: session.userId, next: next.issued };
+    return { kind: "rotated", userId: session.userId, next: next.issued, mfaAt };
   }
 
   /**
@@ -155,13 +172,13 @@ class RefreshSessionService {
       where: { id: owner.id, refersh_token: token },
       data: { refersh_token: null },
     });
-    if (cleared.count === 0) return { kind: "raced", userId: owner.id };
+    if (cleared.count === 0) return { kind: "raced", userId: owner.id, mfaAt: null };
 
     // Old tokens were either 1 or 30 days: treat as "remember me" so nobody
     // who chose it is logged out early.
     const next = await this.create(owner.id, true, userAgent);
     metrics.inc("auth.refresh.legacyMigrated");
-    return { kind: "rotated", userId: owner.id, next: next.issued };
+    return { kind: "rotated", userId: owner.id, next: next.issued, mfaAt: null };
   }
 
   /** Logout on this device only. Never throws. */
@@ -173,6 +190,14 @@ class RefreshSessionService {
     await this.db.user
       .updateMany({ where: { refersh_token: token }, data: { refersh_token: null } })
       .catch((err) => console.error("legacy refresh revoke failed:", err?.message ?? err));
+  }
+
+  /** Signs the user out of the admin on every device (2-step code reset). */
+  async revokeAdminSessions(userId: string) {
+    await this.db.refreshSession.updateMany({
+      where: { userId, revoked_at: null, mfa_at: { not: null } },
+      data: { revoked_at: new Date() },
+    });
   }
 
   /** Every device (password change, token theft). */

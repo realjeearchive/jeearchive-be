@@ -29,6 +29,7 @@ import { userRoutes } from "./routes/user";
 import { bookMarkedRoutes } from "./routes/bookMarked";
 import { notificationRoutes } from "./routes/notification";
 import { bannerRoutes } from "./routes/banner";
+import { adminRoutes } from "./routes/admin";
 import { database } from "./lib/database";
 import { httpMetricsMiddleware, metricsHandler, METRICS_PATH, startMetricsLogger } from "./lib/metrics";
 import { bodyParsers, bodyErrorHandler, securityHeaders } from "./middlewares/security";
@@ -116,6 +117,7 @@ app.use("/api/user", userRoutes);
 app.use("/api/bookMarked", bookMarkedRoutes);
 app.use("/api/notification", notificationRoutes); 
 app.use("/api/banner", bannerRoutes); 
+app.use("/api/admin", adminRoutes);
 
 // --- SEARCH API (For Frontend Autocomplete) ---
 app.use("/api/search", searchRoutes);

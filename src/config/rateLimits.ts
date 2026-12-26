@@ -48,6 +48,10 @@ export const RATE_LIMITS = {
   userStage: { burst: 3, everySec: 10 },
   userUpdate: { burst: 3, everySec: 10 },
   userStageNumber: { burst: 5, everySec: 2 },
+
+  // ── Admin panel (one bucket per Developer for all of /api/admin) ──
+  // A paper upload sends ~8 batch requests; lists page through quickly.
+  admin: { burst: 60, everySec: 1 },
 } satisfies Record<string, BucketLimit>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;
