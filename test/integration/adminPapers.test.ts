@@ -303,3 +303,30 @@ describe("chapters", () => {
     expect(await db.questions.count({ where: { paperId: p.id, chapterId: phy.id } })).toBe(2);
   });
 });
+
+describe("the old upload routes", () => {
+  it("are switched off: 410 even for a whole paper, nothing saved, no chapter made", async () => {
+    const t = tag();
+    const big = "x".repeat(3 * 1024 * 1024); // bigger than the normal 1 MB limit
+    const paperJson = { paperId: "nope", data: { results: [{ _id: "Physics", questions: [{ chapter: `Typo chapter ${t}`, filler: big }] }] } };
+    for (const path of ["/api/question/uploadingPaper", "/api/question/create"]) {
+      const res = await fetch(`${BASE}${path}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" },
+        body: JSON.stringify(paperJson),
+      });
+      expect(res.status).toBe(410);
+      expect((await res.json()).message).toMatch(/switched off.*admin panel/);
+    }
+    expect(await db.chapters.count({ where: { name: `Typo chapter ${t}` } })).toBe(0);
+
+    // Students still get 403, as before.
+    const s = await seedStudent(db, t);
+    const res = await fetch(`${BASE}/api/question/uploadingPaper`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken(s.userId, s.studentId)}`, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(403);
+  });
+});

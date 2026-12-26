@@ -1,4 +1,3 @@
-import { question } from "../repositories/question.db";
 import { optionsStoring, questionParameters } from "../types/questions.types";
 import { imageUpload } from "./imageService";
 import { questionFormatFor } from "./questionFormat";
@@ -155,57 +154,6 @@ class QuestionCreating {
       chapter: finalChapterName,
       chapterGroup: chapterGroup
     };
-  }
-
-  async uploadBulkQuestions(fullJsonData: any, paperId: string) {
-    try {
-      const results = fullJsonData.results;
-      let totalProcessed = 0;
-      let totalFailed = 0;
-      let globalQuestionCounter = 1;
-
-      for (const subjectBlock of results) {
-        const subjectName = subjectBlock._id;
-        const questionsArray = subjectBlock.questions;
-        console.info(
-          `Processing Subject: ${subjectName} with ${questionsArray.length} questions.`,
-        );
-
-        for (const qData of questionsArray) {
-          try {
-            const formattedData = await this.htmlContentQuestions(qData);
-            await question.addingSingleQuestion(
-              formattedData,
-              paperId,
-              globalQuestionCounter,
-            );
-            console.log(
-              `Uploaded Question #${globalQuestionCounter} - ${subjectName}`,
-            );
-            totalProcessed++;
-          } catch (questionError) {
-            // Log the error but don't crash the whole upload loop
-            console.error(
-              `❌ Failed to upload Question #${globalQuestionCounter} in ${subjectName}:`,
-              questionError,
-            );
-            totalFailed++;
-          } finally {
-            globalQuestionCounter++;
-          }
-        }
-      }
-
-      return {
-        success: true,
-        message: `Successfully uploaded ${totalProcessed} questions. Failed: ${totalFailed}.`,
-        count: totalProcessed,
-        failedCount: totalFailed,
-      };
-    } catch (error) {
-      console.error("Bulk Upload Process Failed Critically:", error);
-      throw error;
-    }
   }
 }
 

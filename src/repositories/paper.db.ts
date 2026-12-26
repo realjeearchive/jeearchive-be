@@ -2,7 +2,7 @@ import { ExamName, papers, PrismaClient, questionType } from "@prisma/client";
 import { paperListCache } from "../services/paperListCache";
 import { database } from "../lib/database";
 
-import { markingSchemePayload, paperDetails, questionDetails } from "../types/paper.types";
+import { markingSchemePayload, paperDetails } from "../types/paper.types";
 import { exam } from "./exam.db";
 import ApiError from "../utils/ApiError";
 import { questionMetaCache } from "../services/questionMetaCache";
@@ -98,44 +98,6 @@ class Paper {
       throw err;
     }
   }
-
-  async addingDetails(questionInformation: questionDetails) {
-    try {
-      // 1. Verify the paper exists
-      const paperInformation = await this.db.papers.findUnique({
-        where: {
-          id: questionInformation.paperId,
-        },
-      });
-
-      if (!paperInformation) {
-        throw new ApiError("Paper not found"); // Or your custom error handler
-      }
-
-      const transactions = [];
-
-      // 2. Atomically update totalQuestions and totalMarks on the Paper
-      transactions.push(
-        this.db.papers.update({
-          where: {
-            id: questionInformation.paperId,
-          },
-          data: {
-            totalQuestions: { increment: 1 },
-            totalMarks: { increment: questionInformation.positiveMarks || 0 },
-          },
-        }),
-      );
-
-     
-      await this.db.$transaction(transactions);
-      await paperListCache.invalidate(); // step 4.4: totals changed
-    } catch (err) {
-      throw err;
-    }
-  }
-
-
 }
 
 export const paper = new Paper(database);

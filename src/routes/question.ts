@@ -1,17 +1,20 @@
 import { Router } from "express";
 import { authMiddleware } from "../middlewares/auth";
 import { developerRoleMiddleware } from "../middlewares/developerRole";
-// Large bodies are parsed only here, after the Developer check (step 2.7).
-import { uploadBodyParsers } from "../middlewares/security";
 import { questionController } from "../controllers/questionController";
+import ApiError from "../utils/ApiError";
 
 const router = Router();
 
-
-router.post("/create", authMiddleware, developerRoleMiddleware, ...uploadBodyParsers, questionController.createSingleQuestion);
-
-
-router.post("/uploadingPaper", authMiddleware, developerRoleMiddleware, ...uploadBodyParsers, questionController.uploadingAllQuestion);
+// Switched off at the admin panel's go-live (owner's call, 26 Dec 2026).
+// Both made a new chapter, with made-up details, for any chapter name they
+// didn't know, so a typo became a junk chapter students saw. Papers and
+// questions are uploaded in the admin now, which asks about unknown names.
+// The body is never read (see RETIRED_UPLOAD_PATHS).
+const retired = (_req: any, res: any) =>
+  res.status(410).json(new ApiError("This upload is switched off. Upload papers and questions in the admin panel.", 410));
+router.post("/create", authMiddleware, developerRoleMiddleware, retired);
+router.post("/uploadingPaper", authMiddleware, developerRoleMiddleware, retired);
 
 
 router.delete("/delete/:questionId", authMiddleware, developerRoleMiddleware, questionController.deleteQuestion);

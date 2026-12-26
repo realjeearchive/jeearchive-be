@@ -6,9 +6,6 @@ import {
 } from "@prisma/client";
 import { database } from "../lib/database";
 import { questionParameters } from "../types/questions.types";
-import { paper } from "./paper.db";
-import { questionDetails } from "../types/paper.types";
-import { chapter } from "./chapter.db";
 import { backblaze } from "../lib/s3";
 import { encryptPayload } from "../utils/encryption";
 import { questionMetaCache } from "../services/questionMetaCache";
@@ -213,7 +210,7 @@ class Question {
 
   /**
    * The row for one processed question (images already in Backblaze).
-   * Shared by the old upload and the admin batch save (admin phase 1).
+   * Used by the admin batch save (admin phase 1).
    */
   public questionCreateData(
     questionData: questionParameters,
@@ -269,56 +266,6 @@ class Question {
   /** A stored question with its image links filled in, for the admin preview. */
   public formatForAdmin(q: any) {
     return this.formatQuestionRecord(q, false);
-  }
-
-  // ---------------------------------------------------------
-  // 6. Add Single Question
-  // ---------------------------------------------------------
-  async addingSingleQuestion(
-    questionData: questionParameters,
-    paperId: string,
-    questionNumber: number,
-  ) {
-    try {
-      const updationPayload: questionDetails = {
-        positiveMarks: questionData.postiveMarks,
-        questionType: questionData.questionType,
-        negativeMarks: questionData.negativeMarks, 
-        paperId: paperId,
-      };
-      await paper.addingDetails(updationPayload);
-      
-      // FIXED: Initialized as 'let' instead of uninitialized 'const'
-      let chapterInformation: chapters; 
-
-      try {
-        chapterInformation = await chapter.gettingChapterId(
-          questionData.chapter,
-        );
-      } catch (err) {
-        await chapter.addingChapter({
-          name: questionData.chapter,
-          chapterNumber: 1,
-          classNumber: 1, 
-          subject: questionData.subject as SubjectName, 
-          isCbse: true,
-          isJeeAdvanced: true, 
-          isJeeMain: true, 
-          group: questionData.chapterGroup
-        });
-        
-        chapterInformation = await chapter.gettingChapterId(
-          questionData.chapter,
-        );
-      }
-
-      await this.db.questions.create({
-        data: this.questionCreateData(questionData, paperId, questionNumber, chapterInformation),
-      });
-      await questionMetaCache.invalidate(); // step 4.1: the paper now has one more question
-    } catch (err) {
-      throw err;
-    }
   }
 
   async deletingQuestion(questionId: string) {

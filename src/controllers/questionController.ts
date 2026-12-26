@@ -3,8 +3,6 @@ import { question } from "../repositories/question.db";
 import { SubjectName } from "@prisma/client";
 import ApiError from "../utils/ApiError";
 import ApiResponse from "../utils/ApiResponse";
-import { questionParameters } from "../types/questions.types";
-import { questionService } from "../services/questionService";
 import { paper } from "../repositories/paper.db";
 import { encryptPayload } from "../utils/encryption";
 import { questionListCache, QUESTION_PAGE_DEFAULT, QUESTION_PAGE_MAX } from "../services/questionListCache";
@@ -13,45 +11,6 @@ import { canOpenPaper, PAPER_NOT_AVAILABLE } from "../utils/paperVisibility";
 
 export class QuestionController {
   constructor() {}
-
-  public createSingleQuestion = async (req: Request, res: Response) => {
-    const {paperId , questionNumber} = req.body ; 
-    try {
-      const questionformatData: questionParameters =
-        await questionService.htmlContentQuestions(req.body);
-      await question.addingSingleQuestion(questionformatData , paperId , questionNumber);
-
-      return res
-        .status(201)
-        .json(new ApiResponse("Question created successfully"));
-    } catch (err: any) {
-      return res
-        .status(500)
-        .json(new ApiError("Error in creating the question", err));
-    }
-  };
-
-  public uploadingAllQuestion = async (req: Request, res: Response) => {
-    try {
-      const { data , paperId} = req.body;
-
-      if (!data || !data.results) {
-        return res.status(400).json(new ApiError("Invalid JSON format. 'results' array missing."));
-      }
-      
-      const result = await questionService.uploadBulkQuestions(data , paperId);
-
-      return res
-        .status(201)
-        .json(new ApiResponse(result.message, result));
-
-    } catch (err: any) {
-      console.error("Controller Error:", err);
-      return res
-        .status(500)
-        .json(new ApiError("Error in bulk uploading questions", err));
-    }
-  };
 
   public deleteQuestion = async (req: Request, res: Response) => {
     const { questionId } = req.params;
