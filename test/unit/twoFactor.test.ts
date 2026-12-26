@@ -71,4 +71,10 @@ describe("audit log details", () => {
       withoutSecrets({ email: "a@b.c", password: "x", code: "123456", nested: { accessToken: "t", ok: 1 }, list: [{ secret: "s" }] }),
     ).toEqual({ email: "a@b.c", password: "[hidden]", code: "[hidden]", nested: { accessToken: "[hidden]", ok: 1 }, list: [{ secret: "[hidden]" }] });
   });
+
+  it("keeps dates (as ISO text), not {}", () => {
+    expect(withoutSecrets({ startTime: new Date("2026-12-26T10:00:00Z"), endTime: null, bad: new Date("x") })).toEqual({
+      startTime: "2026-12-26T10:00:00.000Z", endTime: null, bad: null,
+    });
+  });
 });

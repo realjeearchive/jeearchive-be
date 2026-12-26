@@ -4,6 +4,7 @@ import ApiError from "../utils/ApiError";
 
 import { INotificationService, NotificationMessage } from "../interfaces/notificationInterface";
 import { emailTemplate } from "../utils/emailTemplate";
+import { countEmail } from "./emailCounter";
 
 interface BrevoAccount {
     apiKey: string;
@@ -96,6 +97,7 @@ class Brevo implements INotificationService {
         );
 
         account.sentCount++; // Increment our internal tracker
+        await countEmail("sent"); // for the admin's Tools page
         console.log(`Success! Sent via Account #${this.currentKeyIndex + 1}`);
         return response.data;
 
@@ -115,11 +117,13 @@ class Brevo implements INotificationService {
           attempts++; 
         } else {
           console.error(`Fatal Error (Not Quota Related) for Account #${this.currentKeyIndex + 1}. Stopping.`);
+          await countEmail("failed");
           throw new ApiError(`Email Failed: ${errorMsg}`, 500);
         }
       }
     }
 
+    await countEmail("failed");
     throw new ApiError("All Brevo Accounts Exhausted", 500);
   }
 }

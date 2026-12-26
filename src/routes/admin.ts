@@ -18,6 +18,7 @@ import { adminController } from "../controllers/adminController";
 import { adminContentController as content } from "../controllers/adminContentController";
 import { adminCommsController as comms } from "../controllers/adminCommsController";
 import { adminPeopleController as people } from "../controllers/adminPeopleController";
+import { adminToolsController as tools } from "../controllers/adminToolsController";
 // Big bodies (a whole paper's JSON) are read only on these routes, after
 // the sign-in checks above them.
 import { uploadBodyParsers } from "../middlewares/security";
@@ -77,5 +78,12 @@ router.post("/support/:id/reply", comms.replySupport);
 router.get("/banner", comms.getBanner);
 router.put("/banner", comms.saveBanner);
 router.post("/banner/end", comms.endBanner);
+
+// Tools and audit log (phase 4)
+router.get("/system", tools.status);
+router.get("/system/queues/:queue/failed", tools.failedJobs);
+router.post("/system/queues/:queue/retry", tools.retryFailedJobs);
+router.post("/system/clear-cache", tools.clearCache);
+router.get("/audit", tools.auditLog);
 
 export const adminRoutes = router;

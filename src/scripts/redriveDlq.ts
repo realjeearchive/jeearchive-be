@@ -1,6 +1,7 @@
 // =================================================================
 // scripts/redriveDlq.ts
-// Moves messages from <queue>.dlq back to <queue> (plan step 1.3).
+// Moves messages from <queue>.dlq back to <queue> (plan step 1.3). The
+// admin's Tools page does the same ("Retry"); this is for the terminal.
 //
 //   npm run script:redrive-dlq -- updateTestDetails_queue --dry-run
 //   npm run script:redrive-dlq -- updateTestDetails_queue --limit 50
@@ -12,52 +13,33 @@
 // =================================================================
 
 import { rabbitMQClient } from "../rabbitmq/connection/rabbitmq-connection";
-import { dlqName, MAIN_EXCHANGE, WORK_QUEUES } from "../rabbitmq/topology";
+import { isWorkQueue, listDeadLetters, redriveDeadLetters, type DeadLetter } from "../rabbitmq/deadLetters";
+import { dlqName, WORK_QUEUES } from "../rabbitmq/topology";
+
+const line = (j: DeadLetter) => `attempts=${j.attempts ?? "?"} failedAt=${j.failedAt ?? "?"} key=${j.routingKey} error=${j.error ?? "?"}`;
 
 async function main() {
   const args = process.argv.slice(2);
   const queue = args.find((a) => !a.startsWith("--"));
   const dryRun = args.includes("--dry-run");
   const limitIdx = args.indexOf("--limit");
-  const limit = limitIdx >= 0 ? Number(args[limitIdx + 1]) : Infinity;
+  const limit = limitIdx >= 0 ? Number(args[limitIdx + 1]) : Number.MAX_SAFE_INTEGER;
 
-  if (!queue || !(queue in WORK_QUEUES)) {
+  if (!isWorkQueue(queue)) {
     console.error(`Usage: redriveDlq <queue> [--dry-run] [--limit N]\nQueues: ${Object.keys(WORK_QUEUES).join(", ")}`);
     process.exit(2);
   }
 
   await rabbitMQClient.connect();
-  const channel: any = await rabbitMQClient.getChannel();
-  const source = dlqName(queue);
-  const held: any[] = [];
-  let moved = 0;
-
-  while (moved + held.length < limit) {
-    const msg = await channel.get(source, { noAck: false });
-    if (!msg) break;
-    const h = msg.properties.headers ?? {};
-    const routingKey = String(h["x-original-routing-key"] ?? WORK_QUEUES[queue][0]);
-    const failedAt = h["x-failed-at"] ? new Date(Number(h["x-failed-at"])).toISOString() : "?";
-    const line = `attempts=${h["x-attempt"] ?? "?"} failedAt=${failedAt} key=${routingKey} error=${h["x-last-error"] ?? "?"}`;
-
-    if (dryRun) {
-      console.info(`[dry-run] ${line}`);
-      held.push(msg); // returned to the DLQ below
-      continue;
-    }
-
-    const { ["x-death"]: _death, ...headers } = h;
-    await rabbitMQClient.publish(MAIN_EXCHANGE, routingKey, msg.content, {
-      headers: { ...headers, "x-attempt": 1, "x-redriven-at": Date.now() },
-    });
-    channel.ack(msg); // only after the broker confirmed the copy
-    moved++;
-    console.info(`re-driven: ${line}`);
+  if (dryRun) {
+    const { count, items } = await listDeadLetters(queue, Math.min(limit, 1000));
+    for (const j of items) console.info(`[dry-run] ${line(j)}`);
+    console.info(`${count} message(s) waiting in ${dlqName(queue)}`);
+  } else {
+    const { moved } = await redriveDeadLetters(queue, limit, (j) => console.info(`re-driven: ${line(j)}`));
+    console.info(`moved ${moved} message(s) from ${dlqName(queue)} to ${queue}`);
   }
-
-  for (const msg of held) channel.nack(msg, false, true);
-  console.info(dryRun ? `${held.length} message(s) waiting in ${source}` : `moved ${moved} message(s) from ${source} to ${queue}`);
-  // Give the broker a moment to process the acks/nacks before exiting.
+  // Give the broker a moment to process the acks before exiting.
   await new Promise((r) => setTimeout(r, 500));
   process.exit(0);
 }

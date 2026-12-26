@@ -292,6 +292,23 @@ class RabbitMQClient {
     });
   }
 
+  /**
+   * Runs `fn` on a short-lived channel of its own, then closes it. For
+   * reading queues by hand (the admin's failed jobs): messages taken with
+   * get() and not acked go back to their queue when the channel closes.
+   * Fails at once when not connected (no waiting for a reconnect).
+   */
+  async withChannel<T>(fn: (channel: Channel) => Promise<T>): Promise<T> {
+    if (!this.isConnected() || !this.connection) throw new Error("RabbitMQ is not connected");
+    const channel: Channel = await this.connection.createChannel();
+    channel.on("error", () => {}); // a 404 on a missing queue closes only this channel
+    try {
+      return await fn(channel);
+    } finally {
+      await channel.close().catch(() => {});
+    }
+  }
+
   async getChannel(): Promise<Channel> {
     // If reconnection is in progress, wait until it resolves
     if (this.reconnecting) {
