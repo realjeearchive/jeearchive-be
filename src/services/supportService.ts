@@ -15,7 +15,7 @@ import { database } from "../lib/database";
 import { NotificationBuilder } from "../interfaces/notificationBuilder";
 import { emailProducer } from "../rabbitmq/producers/email-producer";
 
-export const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || "techjeearchive@gmail.com";
+export const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || "devjeearchive@gmail.com";
 export const SUPPORT_CONTENT_MAX = 5_000;
 export const SUPPORT_KINDS: NotificationTypes[] = [NotificationTypes.TechnicalGlitch, NotificationTypes.Review];
 const LIST_MAX = 200;
