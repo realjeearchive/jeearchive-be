@@ -1,9 +1,12 @@
 // Image worker for images.jeearchive.com (see worker.js for the settings it needs).
 // Deploy: npx wrangler deploy   (secrets: npx wrangler secret put B2_KEY_ID / B2_APP_KEY)
+// OLD_IMAGES_URL is set in the dashboard only while the image copy runs; keep_vars stops a
+// wrangler deploy from deleting it.
 {
   "name": "jeearchive-images",
   "main": "worker.js",
   "compatibility_date": "2026-01-13",
   "vars": { "B2_BUCKET_NAME": "jeearchive-question-images" },
+  "keep_vars": true,
   "routes": [{ "pattern": "images.jeearchive.com", "custom_domain": true }]
 }
