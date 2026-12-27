@@ -1,5 +1,5 @@
 # =================================================================
-# Production stack on one VM (plan step 9.1). See deploy/README.md.
+# Production stack on one VM (GO_LIVE.md S2). See deploy/README.md.
 #
 #   caddy     HTTPS (automatic Let's Encrypt) → api1 / api2
 #   api1/2    two copies of the API, so a deploy or crash causes no downtime
@@ -7,9 +7,13 @@
 #   valkey    Redis-compatible; AOF on (answers survive a restart)
 #   rabbitmq  the job queue; durable queues on a volume
 #   migrate   one-off: `docker compose --profile tools run --rm migrate`
+#   mysql     only with `--profile e2e` (S9: the database on this VM)
 #
-# The database stays on TiDB Cloud (DATABASE_URL in .env.app).
-# Only ports 80/443 are published; everything else is on the private network.
+# The database is Azure Database for MySQL 8.4, reached over the private
+# network with TLS (DATABASE_URL in .env.app). Only ports 80/443 are
+# published; everything else is on the private network.
+# Memory limits fit a 4 GB VM (Azure B2als_v2): 2×600m + 400m + 512m + 384m
+# + 128m ≈ 2.6 GB, leaving ~1.4 GB for Ubuntu, Docker and builds (+2 GB swap).
 # =================================================================
 name: jeearchive
 
@@ -39,8 +43,8 @@ x-api: &api
   environment:
     <<: *appenv
     PORT: "10000"
-    NODE_OPTIONS: --max-old-space-size=${API_HEAP_MB:-384}
-  mem_limit: ${API_MEM:-512m}
+    NODE_OPTIONS: --max-old-space-size=${API_HEAP_MB:-448}
+  mem_limit: ${API_MEM:-600m}
   # Ready = Redis + RabbitMQ connected; deploy.sh waits for this.
   healthcheck:
     test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:10000/ready"]
@@ -74,8 +78,8 @@ services:
     environment:
       <<: *appenv
       WORKER_PORT: "10001"
-      NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-384}
-    mem_limit: ${WORKER_MEM:-512m}
+      NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-288}
+    mem_limit: ${WORKER_MEM:-400m}
 
   migrate:
     <<: *app
@@ -126,7 +130,7 @@ services:
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
       - ./rabbitmq.conf:/etc/rabbitmq/conf.d/90-jeearchive.conf:ro
-    mem_limit: ${RABBITMQ_MEM:-512m}
+    mem_limit: ${RABBITMQ_MEM:-384m}
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 15s
@@ -134,8 +138,42 @@ services:
       start_period: 30s
       retries: 5
 
+  # S9 (E2E Networks) only: MySQL on this VM instead of Azure's. Same settings
+  # as the S0.3 rehearsal. Start it with `docker compose --profile e2e up -d mysql`;
+  # .env.app then has DATABASE_URL=mysql://jeearchive:<pw>@mysql:3306/jeearchive?ssl=false
+  # (private Docker network, so no TLS) and .env has MYSQL_ROOT_PASSWORD / MYSQL_APP_PASSWORD.
+  mysql:
+    image: mysql:8.4
+    profiles: [e2e]
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --lower-case-table-names=1
+      - --mysql-native-password=ON
+      - --authentication-policy=mysql_native_password
+      - --innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-1G}
+      - --binlog-expire-logs-seconds=259200
+      - --slow-query-log=ON
+      - --long-query-time=1
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
+      MYSQL_DATABASE: jeearchive
+      MYSQL_USER: jeearchive
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:-}
+    volumes: [mysql_data:/var/lib/mysql]
+    mem_limit: ${MYSQL_MEM:-1536m}
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 10
+
 volumes:
   caddy_data:
   caddy_config:
   valkey_data:
   rabbitmq_data:
+  mysql_data:
