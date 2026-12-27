@@ -80,7 +80,9 @@ cp deploy/.env.example deploy/.env
 nano deploy/.env          # API_DOMAIN, and passwords from: openssl rand -hex 24
 nano deploy/.env.app      # the non-secret settings (same names as ../.env.example;
                           # not REDIS_*/RABBITMQ_*/NODE_ENV), and
-                          # DATABASE_URL=mysql://jeearchive:<pw>@jeearchive-db.mysql.database.azure.com:3306/jeearchive
+                          # DATABASE_URL=mysql://jeearchive:<pw>@jeearchive-db.mysql.database.azure.com:3306/jeearchive?sslaccept=strict
+                          #   (?sslaccept=strict: Prisma's migrations connect without TLS otherwise, and
+                          #   MySQL 8.4's default password method then fails as "P1000 authentication failed")
                           # DB_DRIVER=tcp  DB_POOL_SIZE=10
 deploy/set-secret.sh BREVO_KEY_1        # each key the owner gives, hidden prompt
 chmod 600 deploy/.env deploy/.env.app

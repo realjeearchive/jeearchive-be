@@ -132,7 +132,11 @@ BUCKET="$B2_BACKUP_BUCKET" python3 - "$TMP" <<'PY'
 import json, os, sys
 d = json.load(open(f"{sys.argv[1]}/auth.json"))
 api = d["apiInfo"]["storageApi"]
+# A key limited to one bucket names it directly (bucketId/bucketName);
+# older replies list it under allowed.buckets.
 buckets = api.get("allowed", {}).get("buckets") or []
+if api.get("bucketName"):
+    buckets.append({"id": api.get("bucketId"), "name": api["bucketName"]})
 ids = [b["id"] for b in buckets if b.get("name") == os.environ["BUCKET"]]
 if not ids:
     sys.exit("the key is not limited to bucket " + os.environ["BUCKET"])
