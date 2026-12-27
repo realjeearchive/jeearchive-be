@@ -5,6 +5,7 @@ import { user } from "../repositories/user.db";
 import ApiResponse from "../utils/ApiResponse";
 import { compare } from "bcrypt";
 import { encryptPayload } from "../utils/encryption";
+import { isUniqueViolation } from "../utils/dbErrors";
 class UserController {
 
    
@@ -114,6 +115,15 @@ class UserController {
            )
         }
         catch(err : any){
+            // studentProfile.phone is unique: say so plainly instead of a
+            // vague error the student can't act on.
+            if (isUniqueViolation(err)) {
+                return res.status(409).json(
+                    new ApiError(
+                        "This mobile number is already linked to another account. Please use a different number."
+                    )
+                )
+            }
             return res.status(404).json(
                 new ApiError(
                     "Error Comming During the Stage 3 Submission",
