@@ -52,7 +52,7 @@ class NotificationController {
         try {
             const v = validateNotification(req.body, { subjectMax: 255, defaultType: NotificationTypes.Announcement });
             if (!v.ok) return res.status(v.status).json(new ApiError(v.message));
-            const broadcast = await broadcastService.create({ ...v.value, createdBy: req.user });
+            const broadcast = await broadcastService.create({ ...v.value, createdBy: req.accountId ?? req.user });
             return res.status(202).json(
                 new ApiResponse(
                     v.value.sendEmail

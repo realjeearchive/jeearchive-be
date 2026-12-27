@@ -37,11 +37,19 @@ export const authMiddleware = async (req: any, res: any, next: any) => {
   req.type = decoded.type;
   // Admin tokens (2-step code checked); /api/admin requires it.
   req.mfa = decoded.mfa === true;
+  // The account (user.id), whatever req.user is below.
+  req.accountId = decoded.id;
 
-  if (decoded.type !== UserType.Student) {
+  // Admin tokens act as the account: the admin API works with user ids.
+  if (req.mfa) {
     req.user = decoded.id;
     return next();
   }
+
+  // Website tokens act as the student profile, Developers included: an
+  // admin is a student on jeearchive.com too. Before, a Developer's req.user
+  // was the account id, so every student route (stage, dashboard, tests,
+  // practice) failed for them and they were stuck on the login page.
 
   // New tokens carry the student id: no lookup.
   if (decoded.sid) {
@@ -62,6 +70,11 @@ export const authMiddleware = async (req: any, res: any, next: any) => {
   }
 
   if (!sid) {
+    // A Developer with no student profile can still use the developer routes.
+    if (decoded.type !== UserType.Student) {
+      req.user = decoded.id;
+      return next();
+    }
     // No student profile yet: same answer as before.
     return unauthorized(res, "No student profile for this account");
   }

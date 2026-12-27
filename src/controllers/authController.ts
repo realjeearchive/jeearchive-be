@@ -52,11 +52,11 @@ async function accessTokenPayload(
   knownSid?: string,
 ): Promise<jwtPayloadAccessToken> {
   const payload: jwtPayloadAccessToken = { id: u.id, email: u.email, name: u.name, type: u.type };
-  if (u.type === "Student") {
-    if (knownSid) studentIdCache.set(u.id, knownSid);
-    const sid = knownSid ?? (await studentIdCache.get(u.id));
-    if (sid) payload.sid = sid;
-  }
+  // Every account with a student profile gets its id, Developers included
+  // (they use the student site too).
+  if (knownSid) studentIdCache.set(u.id, knownSid);
+  const sid = knownSid ?? (await studentIdCache.get(u.id));
+  if (sid) payload.sid = sid;
   return payload;
 }
 
